@@ -8,7 +8,7 @@ The UI has to look polished and be easy for someone in their 60s. We need a one-
 
 ## Decision
 
-Use Electron, with `electron-builder` for the NSIS installer and `electron-updater` for updates. The UI is plain HTML, CSS and JavaScript with no framework or bundler.
+Use Electron, with `electron-builder` for the NSIS installer and `electron-updater` for updates (updates are now handled by Riplay itself, see ADR 0005). The UI is plain HTML, CSS and JavaScript with no framework or bundler.
 
 ## Consequences
 

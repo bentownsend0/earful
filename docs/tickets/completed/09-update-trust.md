@@ -10,3 +10,11 @@ Today an update reaches the user's PC if it's a GitHub Release on bentownsend0/r
 Not doing yet: checking yt-dlp's GPG signature on `-U`, and moving Ben's account to a hardware key or passkey and revoking old tokens. Both are worth doing; they sit outside this ticket.
 
 Done when an unsigned or tampered `latest.yml` is refused in a test, a release under 3 days old is skipped, publishing waits for approval, and the security review passes.
+
+## Outcome
+
+Built as described in ADR 0005.
+- **Tests:** `test/trust.test.js` covers tampered, unsigned and ambiguous `latest.yml`, the 3-day wait and older versions. The sign script was tested against a stand-in `gh`: it refuses a mismatched installer or tag.
+- **Review changes:** the wait counts from when the user's PC first sees the signed installer, not the release date. `sign-release` only signs drafts, and only after checking GitHub's build provenance ties the files to a tag Ben made locally.
+- **Approval:** the `release` environment needs bentownsend0's approval and only accepts `v*` tags.
+- **Release key:** generated on Ben's Mac. Backed up in the password manager.
