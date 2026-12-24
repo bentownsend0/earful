@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, clipboard, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, clipboard, nativeTheme, net } = require('electron');
 const { spawn, execFile } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -6,6 +6,7 @@ const path = require('node:path');
 const { fileURLToPath } = require('node:url');
 const { StringDecoder } = require('node:string_decoder');
 const engine = require('./src/engine');
+const trust = require('./src/trust');
 
 const isWindows = process.platform === 'win32';
 const engineDir = app.isPackaged ? path.join(process.resourcesPath, 'engine') : path.join(__dirname, 'engine');
@@ -212,21 +213,85 @@ app.whenReady().then(() => {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
-  // Silent self-update from GitHub Releases, installed when Riplay closes (ADR 0004).
-  if (app.isPackaged && !process.env.RIPLAY_NO_UPDATE) {
-    require('electron-updater').autoUpdater.checkForUpdates().catch(() => {});
-  }
+  if (app.isPackaged && !process.env.RIPLAY_NO_UPDATE) selfUpdate().catch(logUpdate);
 });
+
+// Kept small and local so Ben can ask for it when an update doesn't arrive.
+function logUpdate(e) {
+  try {
+    const file = path.join(app.getPath('userData'), 'update.log');
+    if (fs.existsSync(file) && fs.statSync(file).size > 100_000) fs.rmSync(file);
+    fs.appendFileSync(file, `${new Date().toISOString()} ${e?.stack || e}\n`);
+  } catch { /* logging must never break the app */ }
+}
+
+// Silent self-update from GitHub Releases, installed when Riplay closes (ADRs 0004 and 0005).
+// Only a release signed with the Release key, first seen here 3+ days ago, whose downloaded installer matches the
+// signed hash. Riplay downloads and starts the installer itself, so nothing unsigned decides what runs.
+let verifiedInstaller = null;
+
+// Streams a download with a size cap and a timeout, into memory or (with `file`) to disk.
+async function download(url, { max, timeoutMs, file }) {
+  const res = await net.fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) throw new Error(`${res.status} ${url}`);
+  const out = file ? await fs.promises.open(file, 'w') : null;
+  const chunks = [];
+  let size = 0;
+  try {
+    for await (const chunk of res.body) {
+      if ((size += chunk.length) > max) throw new Error(`Too large: ${url}`);
+      if (out) await out.write(chunk); else chunks.push(chunk);
+    }
+  } finally {
+    await out?.close();
+  }
+  return out ? file : Buffer.concat(chunks);
+}
+
+async function selfUpdate() {
+  const get = (url) => download(url, { max: 1_000_000, timeoutMs: 30_000 }); // metadata is a few KB
+  const release = JSON.parse(await get('https://api.github.com/repos/bentownsend0/riplay/releases/latest'));
+  const asset = (name) => release.assets?.find((a) => a.name === name)?.browser_download_url;
+  if (!asset('latest.yml') || !asset('latest.yml.sig')) return;
+  const [yml, sig] = await Promise.all([get(asset('latest.yml')), get(asset('latest.yml.sig'))]);
+  const seenFile = path.join(app.getPath('userData'), 'update-seen.json');
+  let seen = null;
+  try { seen = JSON.parse(fs.readFileSync(seenFile, 'utf8')); } catch { /* first check */ }
+  const picked = trust.pickUpdate({ yml, sig, current: app.getVersion(), seen });
+  if (picked.seen !== seen) {
+    fs.writeFileSync(`${seenFile}.tmp`, JSON.stringify(picked.seen));
+    fs.renameSync(`${seenFile}.tmp`, seenFile); // atomic, so a crash can't leave a half-written record
+  }
+  const update = picked.update;
+  if (!update || !asset(update.path)) return;
+  const dir = path.join(app.getPath('userData'), 'update');
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir);
+  const file = await download(asset(update.path), { max: 500_000_000, timeoutMs: 30 * 60_000, file: path.join(dir, update.path) });
+  if ((await trust.fileSha512(file)) === update.sha512) verifiedInstaller = file;
+  else logUpdate(`Downloaded ${update.path} does not match the signed sha512`);
+}
+
+// Runs once. With a verified installer, start it (silent, per-user, no elevation) and quit so it can replace Riplay.
+let quitting = false;
+function quit() {
+  if (quitting) return;
+  quitting = true;
+  if (!verifiedInstaller) return app.quit();
+  const child = spawn(verifiedInstaller, ['--updated', '/S'], { detached: true, stdio: 'ignore' });
+  child.once('spawn', () => { child.unref(); app.quit(); });
+  child.once('error', (e) => { logUpdate(e); app.quit(); }); // retried after the next launch's check
+}
 
 // Closing mid-Conversion: stop yt-dlp and ffmpeg first, so nothing is left running or holding the Engine files.
 app.on('window-all-closed', () => {
   const children = [job?.child, updater].filter(running);
-  if (children.length === 0) return app.quit();
+  if (children.length === 0) return quit();
   if (job) job.cancelled = true;
   let left = children.length;
   for (const child of children) {
-    child.once('close', () => { if (--left === 0) app.quit(); });
+    child.once('close', () => { if (--left === 0) quit(); });
     kill(child);
   }
-  setTimeout(() => app.quit(), 5_000);
+  setTimeout(quit, 5_000);
 });

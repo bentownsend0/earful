@@ -20,6 +20,6 @@ npm run e2e          # Playwright drives the real app (needs network)
 npm run dist         # fetches the Windows engine and builds the installer
 ```
 
-CI builds the installer on a Windows runner, installs it silently and runs the end-to-end tests against the installed app. Pushing a `v*` tag publishes a release, which installed copies pick up on their next launch.
+CI builds the installer on a Windows runner, installs it silently and runs the end-to-end tests against the installed app. Pushing a `v*` tag builds a draft release after approval. Ben signs and publishes it with `npm run sign-release -- vX.Y.Z`. Installed copies only install signed releases, 3 days after they first see them (ADR 0005).
 
 Decisions live in [docs/adr](docs/adr), terms in [docs/glossary.md](docs/glossary.md) and work in [docs/tickets](docs/tickets).
