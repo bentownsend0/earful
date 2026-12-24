@@ -1,12 +1,12 @@
-# Earful
+# Riplay
 
-A small Windows app that turns a video or song link into an audio file. Paste a link from YouTube, Vimeo, SoundCloud or any other site [yt-dlp](https://github.com/yt-dlp/yt-dlp) supports. Pick MP3 or another format, and the file lands in `Music\Converted`.
+A small Windows app that turns a video or song link into an audio file. Paste a link from YouTube, Vimeo, SoundCloud or any other site [yt-dlp](https://github.com/yt-dlp/yt-dlp) supports. Pick MP3 or another format, and the file lands in `Music\Riplay`.
 
 Made for one person, so it does one thing and keeps the screen simple.
 
 ## Install
 
-Download `Earful-Setup-<version>.exe` from [Releases](https://github.com/bentownsend0/earful/releases/latest) and run it. The installer isn't signed, so Windows SmartScreen will warn you. Click **More info**, then **Run anyway**. Earful updates itself after that.
+Download `Riplay-Setup-<version>.exe` from [Releases](https://github.com/bentownsend0/riplay/releases/latest) and run it. The installer isn't signed, so Windows SmartScreen will warn you. Click **More info**, then **Run anyway**. Riplay updates itself after that.
 
 See [docs/install-guide.md](docs/install-guide.md).
 

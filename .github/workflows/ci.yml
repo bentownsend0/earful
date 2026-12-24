@@ -21,12 +21,12 @@ jobs:
       - name: Install silently, as Ben would
         shell: pwsh
         run: |
-          $setup = Get-ChildItem dist\Earful-Setup-*.exe | Select-Object -First 1
+          $setup = Get-ChildItem dist\Riplay-Setup-*.exe | Select-Object -First 1
           Start-Process -Wait -FilePath $setup.FullName -ArgumentList '/S'
-          $exe = "$env:LOCALAPPDATA\Programs\Earful\Earful.exe"
-          if (-not (Test-Path $exe)) { throw "Earful.exe not installed at $exe" }
-          "EARFUL_EXE=$exe" >> $env:GITHUB_ENV
-          Get-ChildItem "$env:LOCALAPPDATA\Programs\Earful\resources\engine"
+          $exe = "$env:LOCALAPPDATA\Programs\Riplay\Riplay.exe"
+          if (-not (Test-Path $exe)) { throw "Riplay.exe not installed at $exe" }
+          "RIPLAY_EXE=$exe" >> $env:GITHUB_ENV
+          Get-ChildItem "$env:LOCALAPPDATA\Programs\Riplay\resources\engine"
       - name: End-to-end tests on the installed app
         run: npx playwright test
         env: { SKIP_YOUTUBE: '1' }
@@ -40,5 +40,5 @@ jobs:
           name: screens-and-installer
           path: |
             test-results/
-            dist/Earful-Setup-*.exe
+            dist/Riplay-Setup-*.exe
           retention-days: 7

@@ -1,6 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="512" height="512">
-  <rect width="48" height="48" rx="11" fill="#0e5e66"/>
-  <rect x="11" y="19" width="5" height="10" rx="2.5" fill="#f0a23a"/>
-  <rect x="21.5" y="11" width="5" height="26" rx="2.5" fill="#f0a23a"/>
-  <rect x="32" y="16" width="5" height="16" rx="2.5" fill="#f0a23a"/>
+  <!-- Riplay: soundwave bars that make an R -->
+  <rect width="48" height="48" rx="11" fill="#2a1a2b"/>
+  <g fill="#f08a3e">
+    <rect x="10.20" y="7.75" width="2.0" height="32.55" rx="1.0"/>
+    <rect x="13.10" y="6.45" width="2.0" height="35.15" rx="1.0"/>
+    <rect x="16.00" y="6.45" width="2.0" height="33.55" rx="1.0"/>
+    <rect x="18.90" y="6.45" width="2.0" height="7.15" rx="1.0"/>
+    <rect x="18.90" y="23.90" width="2.0" height="7.20" rx="1.0"/>
+    <rect x="21.80" y="6.45" width="2.0" height="7.15" rx="1.0"/>
+    <rect x="21.80" y="23.90" width="2.0" height="8.25" rx="1.0"/>
+    <rect x="24.70" y="6.55" width="2.0" height="7.35" rx="1.0"/>
+    <rect x="24.70" y="23.65" width="2.0" height="11.00" rx="1.0"/>
+    <rect x="27.60" y="7.30" width="2.0" height="9.15" rx="1.0"/>
+    <rect x="27.60" y="21.10" width="2.0" height="16.10" rx="1.0"/>
+    <rect x="30.50" y="8.95" width="2.0" height="19.65" rx="1.0"/>
+    <rect x="30.50" y="30.20" width="2.0" height="9.55" rx="1.0"/>
+    <rect x="33.40" y="12.10" width="2.0" height="13.35" rx="1.0"/>
+    <rect x="33.40" y="32.70" width="2.0" height="8.85" rx="1.0"/>
+    <rect x="36.30" y="35.25" width="2.0" height="5.55" rx="1.0"/>
+  </g>
 </svg>

@@ -4,11 +4,11 @@ Date: 2026-12-24. Status: accepted.
 
 ## Context
 
-Earful is for one non-technical person on a Windows PC. Pulling audio from YouTube needs `yt-dlp` running somewhere. YouTube blocks most cloud and datacenter IP addresses with "Sign in to confirm you're not a bot", so a hosted converter breaks often and needs cookies or paid proxies to keep working. A home server behind a tunnel would work but needs an always-on machine.
+Riplay is for one non-technical person on a Windows PC. Pulling audio from YouTube needs `yt-dlp` running somewhere. YouTube blocks most cloud and datacenter IP addresses with "Sign in to confirm you're not a bot", so a hosted converter breaks often and needs cookies or paid proxies to keep working. A home server behind a tunnel would work but needs an always-on machine.
 
 ## Decision
 
-Earful is a desktop app installed on his PC. Conversions run locally from his home IP address. There is no server and no sign-in.
+Riplay is a desktop app installed on his PC. Conversions run locally from his home IP address. There is no server and no sign-in.
 
 ## Consequences
 

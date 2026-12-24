@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-contextBridge.exposeInMainWorld('earful', {
+contextBridge.exposeInMainWorld('riplay', {
   probe: (link) => ipcRenderer.invoke('probe', link),
   convert: (options) => ipcRenderer.invoke('convert', options),
   cancel: () => ipcRenderer.invoke('cancel'),

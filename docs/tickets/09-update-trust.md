@@ -1,10 +1,10 @@
 # 09. Make updates harder to hijack
 
-Today an update reaches Robbie's PC if it's a GitHub Release on bentownsend0/earful. Anyone who takes over that account, or a token with write access, can ship him an installer. 2FA is on, so these changes cover what's left.
+Today an update reaches Robbie's PC if it's a GitHub Release on bentownsend0/riplay. Anyone who takes over that account, or a token with write access, can ship him an installer. 2FA is on, so these changes cover what's left.
 
-- **Offline release signing.** Keep a signing key on Ben's machine only, never in GitHub. Ben signs `latest.yml` (which holds the installer's sha512) after CI builds it. Earful ships with the public key and refuses an update whose signature doesn't check out. A stolen GitHub login alone can no longer push an update.
+- **Offline release signing.** Keep a signing key on Ben's machine only, never in GitHub. Ben signs `latest.yml` (which holds the installer's sha512) after CI builds it. Riplay ships with the public key and refuses an update whose signature doesn't check out. A stolen GitHub login alone can no longer push an update.
 - **Approval gate on publishing.** Put the publish job behind a GitHub Environment that needs Ben's approval. A pushed tag or a leaked workflow token can't publish on its own.
-- **Three-day wait.** Earful only installs a release that's been public for at least 3 days. That gives Ben time to notice a release he didn't make and delete it before it reaches Robbie.
+- **Three-day wait.** Riplay only installs a release that's been public for at least 3 days. That gives Ben time to notice a release he didn't make and delete it before it reaches Robbie.
 - Update ADR 0004 to describe the new trust chain and the remaining risk: losing the signing key, or someone taking both the key and the GitHub account.
 
 Not doing yet: checking yt-dlp's GPG signature on `-U`, and moving Ben's account to a hardware key or passkey and revoking old tokens. Both are worth doing; they sit outside this ticket.
