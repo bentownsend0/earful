@@ -1,0 +1,19 @@
+# 0003. Bundle yt-dlp, ffmpeg and Deno, and keep yt-dlp updated automatically
+
+Date: 2026-12-24. Status: accepted.
+
+## Context
+
+`yt-dlp` supports YouTube, Vimeo, SoundCloud, Bandcamp and about a thousand other sites. `ffmpeg` turns the downloaded audio into MP3, M4A, WAV or FLAC. YouTube changes often, and an old `yt-dlp` stops working within weeks. He can't install or update tools himself.
+
+## Decision
+
+The installer ships `yt-dlp.exe`, `ffmpeg.exe`, `ffprobe.exe` and `deno.exe` in the app's resources. CI downloads them at build time and checks each against its publisher's SHA-256 checksum. Deno is there because YouTube makes `yt-dlp` solve JavaScript challenges, and `yt-dlp` needs a JavaScript runtime for that. Because the installer is per-user, the app folder is writable, so on every launch Earful runs `yt-dlp -U` in the background. A Conversion started during that update waits for it to finish, with a time limit.
+
+## Consequences
+
+- Nothing to install besides Earful.
+- `yt-dlp` stays current without a new Earful release.
+- An Earful update puts back the bundled `yt-dlp`, which the next launch updates again.
+- We depend on the GitHub releases of `yt-dlp`, Deno and the BtbN `ffmpeg` builds being available at build time.
+- The installer is bigger (around 200 MB) because of ffmpeg and Deno.
