@@ -9,7 +9,7 @@ import path from 'node:path';
 
 const root = path.join(import.meta.dirname, '..');
 const engineDir = path.join(root, 'engine');
-const work = fs.mkdtempSync(path.join(os.tmpdir(), 'earful-engine-'));
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'riplay-engine-'));
 
 const FFMPEG = 'ffmpeg-N-130659-g2e805fa820-win64-gpl';
 const SOURCES = [

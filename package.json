@@ -1,6 +1,6 @@
 {
-  "name": "earful",
-  "productName": "Earful",
+  "name": "riplay",
+  "productName": "Riplay",
   "version": "0.1.0",
   "description": "Turn a video or song link into an audio file.",
   "main": "main.js",
@@ -12,7 +12,7 @@
     "dist": "npm run fetch-engine && electron-builder --win --publish never",
     "e2e": "playwright test"
   },
-  "repository": "github:bentownsend0/earful",
+  "repository": "github:bentownsend0/riplay",
   "license": "MIT",
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "^5.3.2",
@@ -25,9 +25,9 @@
     "electron-builder": "^26.18.0"
   },
   "build": {
-    "appId": "com.bentownsend.earful",
-    "productName": "Earful",
-    "artifactName": "Earful-Setup-${version}.${ext}",
+    "appId": "com.bentownsend.riplay",
+    "productName": "Riplay",
+    "artifactName": "Riplay-Setup-${version}.${ext}",
     "files": [
       "main.js",
       "preload.js",
@@ -54,12 +54,12 @@
       "perMachine": false,
       "createDesktopShortcut": "always",
       "createStartMenuShortcut": true,
-      "shortcutName": "Earful"
+      "shortcutName": "Riplay"
     },
     "publish": {
       "provider": "github",
       "owner": "bentownsend0",
-      "repo": "earful",
+      "repo": "riplay",
       "releaseType": "release"
     }
   }

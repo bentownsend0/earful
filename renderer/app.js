@@ -57,7 +57,7 @@ function setLinkError(message) {
 
 async function fillFromClipboard({ force } = {}) {
   if ($('link').value && !force) return;
-  const text = (await window.earful.readClipboard()).trim();
+  const text = (await window.riplay.readClipboard()).trim();
   if (looksLikeLink(text)) {
     $('link').value = text;
     setPasteNote(force !== true);
@@ -101,7 +101,7 @@ async function start() {
   const slow = setTimeout(() => setProgress(null, 'Still looking. A slow connection can take up to a minute.'), 10_000);
   let info;
   try {
-    info = await window.earful.probe(state.link);
+    info = await window.riplay.probe(state.link);
   } catch (err) {
     return fail(readError(err));
   } finally {
@@ -134,7 +134,7 @@ function askPlaylist(info) {
 
 const formatName = () => FORMAT_NAMES[state.format];
 
-window.earful.onProgress((update) => {
+window.riplay.onProgress((update) => {
   const playlist = state.playlist && update.count > 1;
   const index = update.index || 1;
   const prefix = playlist ? `Song ${index} of ${update.count}: ` : '';
@@ -155,7 +155,7 @@ async function convert() {
   $('work-title').textContent = state.title || (state.playlist ? 'Your playlist' : 'Your song');
   setProgress(0, 'Starting');
   try {
-    const result = await window.earful.convert({ link: state.link, format: state.format, playlist: state.playlist });
+    const result = await window.riplay.convert({ link: state.link, format: state.format, playlist: state.playlist });
     if (result.cancelled) return backToReady();
     state.names = result.names;
     finish();
@@ -167,7 +167,7 @@ async function convert() {
 $('cancel').addEventListener('click', () => {
   $('cancel').disabled = true;
   setProgress(null, 'Stopping');
-  window.earful.cancel();
+  window.riplay.cancel();
 });
 
 // ---- Done ----
@@ -184,8 +184,8 @@ function finish() {
   show('done');
 }
 
-$('play').addEventListener('click', async () => notice(await window.earful.play(0)));
-$('show').addEventListener('click', async () => notice(await window.earful.showFile(0)));
+$('play').addEventListener('click', async () => notice(await window.riplay.play(0)));
+$('show').addEventListener('click', async () => notice(await window.riplay.showFile(0)));
 $('again').addEventListener('click', () => {
   $('link').value = '';
   setPasteNote(false);
@@ -198,7 +198,7 @@ $('again').addEventListener('click', () => {
 
 function fail({ message, details }) {
   $('error-message').textContent = message;
-  state.details = `Earful error\nLink: ${state.link}\nFormat: ${state.format}\n\n${message}\n\n${details || ''}`;
+  state.details = `Riplay error\nLink: ${state.link}\nFormat: ${state.format}\n\n${message}\n\n${details || ''}`;
   $('copy-details').textContent = 'Copy details for whoever helps you';
   show('error');
 }
@@ -206,10 +206,10 @@ function fail({ message, details }) {
 $('retry').addEventListener('click', () => start());
 $('different').addEventListener('click', () => { show('ready'); $('link').select(); });
 $('copy-details').addEventListener('click', async () => {
-  await window.earful.copy(state.details);
+  await window.riplay.copy(state.details);
   $('copy-details').textContent = 'Copied. Paste it into an email or message.';
 });
 
-$('open-folder').addEventListener('click', async () => notice(await window.earful.openFolder()));
+$('open-folder').addEventListener('click', async () => notice(await window.riplay.openFolder()));
 
 fillFromClipboard().then(() => $('link').focus());

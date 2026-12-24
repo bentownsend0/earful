@@ -24,8 +24,8 @@ jobs:
         with:
           name: release
           path: |
-            dist/Earful-Setup-*.exe
-            dist/Earful-Setup-*.exe.blockmap
+            dist/Riplay-Setup-*.exe
+            dist/Riplay-Setup-*.exe.blockmap
             dist/latest.yml
   publish:
     needs: build
@@ -37,4 +37,4 @@ jobs:
         with: { name: release, path: release }
       - name: Publish the release that installed copies update from
         env: { GH_TOKEN: '${{ github.token }}' }
-        run: gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "Earful $GITHUB_REF_NAME"
+        run: gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "Riplay $GITHUB_REF_NAME"

@@ -5,4 +5,4 @@
 - `electron-updater` checks GitHub Releases on launch and installs on quit.
 - Release workflow: pushing a `v*` tag builds and publishes the installer to GitHub Releases.
 
-Done when a tagged release publishes `Earful-Setup-x.y.z.exe` and `latest.yml`.
+Done when a tagged release publishes `Riplay-Setup-x.y.z.exe` and `latest.yml`.

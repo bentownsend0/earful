@@ -8,7 +8,7 @@ Signing a Windows app costs about $10 a month (Azure Trusted Signing) or £100�
 
 ## Decision
 
-Ship unsigned. Ben installs Earful once and clicks past SmartScreen. The repo `bentownsend0/earful` is public. The app checks Releases on launch, downloads updates in the background, and installs them when the app closes.
+Ship unsigned. Ben installs Riplay once and clicks past SmartScreen. The repo `bentownsend0/riplay` is public. The app checks Releases on launch, downloads updates in the background, and installs them when the app closes.
 
 ## Consequences
 
@@ -16,5 +16,5 @@ Ship unsigned. Ben installs Earful once and clicks past SmartScreen. The repo `b
 - He never sees an installer after the first one.
 - If he ever reinstalls by himself he'll see the SmartScreen warning ("More info" → "Run anyway").
 - Nothing secret may go in the repo.
-- If Earful is ever shared more widely, revisit signing.
+- If Riplay is ever shared more widely, revisit signing.
 - Without a signature, installed copies trust whatever lands in a GitHub Release. To keep that narrow, the release build runs read-only, only a separate job can publish, the tag must match `package.json`, and a ruleset lets only repo admins create `v*` tags. Anyone who takes over the bentownsend0 account could still ship him an update, so that account needs 2FA.

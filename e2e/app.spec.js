@@ -1,4 +1,4 @@
-// Drives the real app. Set EARFUL_EXE to test an installed build; otherwise runs from source.
+// Drives the real app. Set RIPLAY_EXE to test an installed build; otherwise runs from source.
 const { test, expect, _electron } = require('@playwright/test');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -12,10 +12,10 @@ const YOUTUBE = 'https://www.youtube.com/watch?v=jNQXAC9IVRw'; // "Me at the zoo
 let app, page, outDir;
 
 test.beforeEach(async () => {
-  outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'earful-e2e-'));
-  const env = { ...process.env, EARFUL_OUT_DIR: outDir, EARFUL_NO_UPDATE: '1' };
-  app = process.env.EARFUL_EXE
-    ? await _electron.launch({ executablePath: process.env.EARFUL_EXE, env })
+  outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'riplay-e2e-'));
+  const env = { ...process.env, RIPLAY_OUT_DIR: outDir, RIPLAY_NO_UPDATE: '1' };
+  app = process.env.RIPLAY_EXE
+    ? await _electron.launch({ executablePath: process.env.RIPLAY_EXE, env })
     : await _electron.launch({ args: ['.'], env });
   page = await app.firstWindow();
   await page.setViewportSize({ width: 640, height: 720 }).catch(() => {});
@@ -37,7 +37,12 @@ async function convert(link, format = 'mp3') {
 
 test('converts a SoundCloud song to MP3', async () => {
   await expect(page.locator('h1#ready-title')).toBeVisible();
+  await page.emulateMedia({ colorScheme: 'light' });
   await shot('1-ready');
+  // Riplay follows the Windows light/dark setting; keep a dark-mode screenshot for review.
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await shot('1-ready-dark');
+  await page.emulateMedia({ colorScheme: 'light' });
   await convert(SOUNDCLOUD);
   await expect(page.locator('#working')).toBeVisible();
   await shot('2-looking-up');
@@ -49,7 +54,7 @@ test('converts a SoundCloud song to MP3', async () => {
   expect(files.some((f) => f.endsWith('.mp3'))).toBe(true);
   await expect(page.locator('#done-name')).toHaveText(files.find((f) => f.endsWith('.mp3')));
   // The page can only ask for files this Conversion saved.
-  expect(await page.evaluate(() => window.earful.play(5))).toMatch(/couldn’t open/);
+  expect(await page.evaluate(() => window.riplay.play(5))).toMatch(/couldn’t open/);
 });
 
 test('other formats change the button and the file', async () => {

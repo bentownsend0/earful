@@ -32,10 +32,10 @@ test('convertArgs caps a Playlist at the agreed count and ignores PC config', ()
 });
 
 test('parseLine reads progress, conversion and file lines', () => {
-  assert.deepEqual(e.parseLine('EARFUL|50|200|NA|NA|NA'), { type: 'downloading', fraction: 0.25, index: null, count: null });
-  assert.deepEqual(e.parseLine('EARFUL|50|NA|100|3|12'), { type: 'downloading', fraction: 0.5, index: 3, count: 12 });
-  assert.equal(e.parseLine('EARFUL|50|NA|NA|NA|NA').fraction, null);
-  assert.deepEqual(e.parseLine('EARFUL_PP|finished|NA|NA'), { type: 'converting', done: true, index: null, count: null });
+  assert.deepEqual(e.parseLine('RIPLAY|50|200|NA|NA|NA'), { type: 'downloading', fraction: 0.25, index: null, count: null });
+  assert.deepEqual(e.parseLine('RIPLAY|50|NA|100|3|12'), { type: 'downloading', fraction: 0.5, index: 3, count: 12 });
+  assert.equal(e.parseLine('RIPLAY|50|NA|NA|NA|NA').fraction, null);
+  assert.deepEqual(e.parseLine('RIPLAY_PP|finished|NA|NA'), { type: 'converting', done: true, index: null, count: null });
   assert.equal(e.parseLine('[youtube] abc: Downloading webpage'), null);
 });
 
