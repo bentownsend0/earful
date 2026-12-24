@@ -8,7 +8,7 @@ Date: 2026-12-24. Status: accepted.
 
 ## Decision
 
-The installer ships `yt-dlp.exe`, `ffmpeg.exe`, `ffprobe.exe` and `deno.exe` in the app's resources. CI downloads them at build time and checks each against its publisher's SHA-256 checksum. Deno is there because YouTube makes `yt-dlp` solve JavaScript challenges, and `yt-dlp` needs a JavaScript runtime for that. Because the installer is per-user, the app folder is writable, so on every launch Earful runs `yt-dlp -U` in the background. A Conversion started during that update waits for it to finish, with a time limit.
+The installer ships `yt-dlp.exe`, `ffmpeg.exe`, `ffprobe.exe` and `deno.exe` in the app's resources. `scripts/fetch-engine.mjs` pins an exact version and SHA-256 digest for each, so the Engine CI tests is the one that ships. Upgrading the bundled Engine means editing those pins. Deno is there because YouTube makes `yt-dlp` solve JavaScript challenges, and `yt-dlp` needs a JavaScript runtime for that. Because the installer is per-user, the app folder is writable, so on every launch Earful runs `yt-dlp -U` in the background. Earful always runs yt-dlp with `--ignore-config --no-plugin-dirs`, so nothing else on the PC can change what it does. A Conversion started during that update waits for it to finish, with a time limit.
 
 ## Consequences
 
@@ -17,3 +17,4 @@ The installer ships `yt-dlp.exe`, `ffmpeg.exe`, `ffprobe.exe` and `deno.exe` in 
 - An Earful update puts back the bundled `yt-dlp`, which the next launch updates again.
 - We depend on the GitHub releases of `yt-dlp`, Deno and the BtbN `ffmpeg` builds being available at build time.
 - The installer is bigger (around 200 MB) because of ffmpeg and Deno.
+- The runtime `yt-dlp -U` trusts yt-dlp's own release process: the updater checks the publisher's checksum file, which sits on the same GitHub release. A compromised yt-dlp release would reach his PC without an Earful release. We accept this, because a stale yt-dlp breaks YouTube within weeks, and he chose automatic updates.

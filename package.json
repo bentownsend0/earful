@@ -1,0 +1,66 @@
+{
+  "name": "earful",
+  "productName": "Earful",
+  "version": "0.1.0",
+  "description": "Turn a video or song link into an audio file.",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "fetch-engine": "node scripts/fetch-engine.mjs",
+    "dist": "npm run fetch-engine && electron-builder --win --publish never",
+    "e2e": "playwright test"
+  },
+  "repository": "github:bentownsend0/earful",
+  "license": "MIT",
+  "dependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^5.3.2",
+    "@fontsource/atkinson-hyperlegible-next": "^5.3.1",
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.bentownsend.earful",
+    "productName": "Earful",
+    "artifactName": "Earful-Setup-${version}.${ext}",
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**",
+      "renderer/**",
+      "node_modules/@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-wght-normal.woff2",
+      "node_modules/@fontsource/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-{400,700}-normal.woff2"
+    ],
+    "extraResources": [
+      {
+        "from": "engine",
+        "to": "engine"
+      }
+    ],
+    "directories": {
+      "buildResources": "build"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Earful"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "bentownsend0",
+      "repo": "earful",
+      "releaseType": "release"
+    }
+  }
+}

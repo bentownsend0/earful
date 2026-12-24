@@ -1,0 +1,215 @@
+const $ = (id) => document.getElementById(id);
+const FORMAT_NAMES = { mp3: 'MP3', m4a: 'M4A', wav: 'WAV', flac: 'FLAC' };
+
+const state = { link: '', format: 'mp3', playlist: false, count: 1, title: null, names: [], details: '' };
+
+function show(screen) {
+  for (const id of ['ready', 'working', 'done', 'error']) $(id).hidden = id !== screen;
+  notice('');
+  // Move focus to the new screen's heading so keyboard and screen reader users follow along.
+  const heading = $(screen).querySelector('h1');
+  if (screen !== 'ready') heading.focus();
+}
+
+// Electron wraps errors thrown in the main process; unwrap to the plain message.
+function readError(err) {
+  const raw = String(err?.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  try { return JSON.parse(raw); } catch { return { message: raw, details: raw }; }
+}
+
+// Shows a problem Windows had opening something, or clears it.
+function notice(message) {
+  $('notice').textContent = message || '';
+  $('notice').hidden = !message;
+}
+
+function backToReady() {
+  show('ready');
+  $('link').focus();
+}
+
+const looksLikeLink = (text) => /^https?:\/\/\S+$/i.test(text.trim());
+
+// ---- Ready screen ----
+
+const format = () => document.querySelector('input[name="format"]:checked').value;
+
+document.querySelectorAll('input[name="format"]').forEach((radio) =>
+  radio.addEventListener('change', () => { $('convert').textContent = `Convert to ${FORMAT_NAMES[format()]}`; }));
+
+// Point the field only at notes that are showing; screen readers read hidden ones too.
+function describeLink() {
+  const ids = ['link-note', 'link-error'].filter((id) => !$(id).hidden).join(' ');
+  if (ids) $('link').setAttribute('aria-describedby', ids); else $('link').removeAttribute('aria-describedby');
+}
+
+function setPasteNote(visible) {
+  $('link-note').hidden = !visible;
+  describeLink();
+}
+
+function setLinkError(message) {
+  $('link-error').textContent = message || '';
+  $('link-error').hidden = !message;
+  describeLink();
+  if (message) $('link').setAttribute('aria-invalid', 'true'); else $('link').removeAttribute('aria-invalid');
+}
+
+async function fillFromClipboard({ force } = {}) {
+  if ($('link').value && !force) return;
+  const text = (await window.earful.readClipboard()).trim();
+  if (looksLikeLink(text)) {
+    $('link').value = text;
+    setPasteNote(force !== true);
+    setLinkError('');
+  } else if (force) {
+    setLinkError('There’s no link copied yet. Copy the address of the video or song page first.');
+  }
+}
+
+$('paste').addEventListener('click', () => fillFromClipboard({ force: true }).then(() => $('link').focus()));
+$('link').addEventListener('input', () => { setPasteNote(false); setLinkError(''); });
+window.addEventListener('focus', () => { if (!$('ready').hidden) fillFromClipboard(); });
+
+$('form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const link = $('link').value.trim();
+  if (!link) return setLinkError('Paste a link first.'), $('link').focus();
+  if (!looksLikeLink(link)) return setLinkError('That doesn’t look like a link. It should start with https://'), $('link').focus();
+  setLinkError('');
+  state.link = link;
+  state.format = format();
+  await start();
+});
+
+// ---- Working ----
+
+function setProgress(value, status, detail = '') {
+  const bar = $('progress');
+  if (value == null) bar.removeAttribute('value'); else bar.value = value;
+  if (status && $('work-status').textContent !== status) $('work-status').textContent = status;
+  $('work-detail').textContent = detail;
+}
+
+async function start() {
+  $('work-title').textContent = 'Looking up the link';
+  setProgress(null, 'This takes a few seconds.');
+  $('cancel').disabled = false;
+  show('working');
+
+  // Slow connections can take a while; say so rather than look stuck.
+  const slow = setTimeout(() => setProgress(null, 'Still looking. A slow connection can take up to a minute.'), 10_000);
+  let info;
+  try {
+    info = await window.earful.probe(state.link);
+  } catch (err) {
+    return fail(readError(err));
+  } finally {
+    clearTimeout(slow);
+  }
+  if (info.cancelled) return backToReady();
+
+  state.title = info.title;
+  state.count = info.count;
+  state.playlist = false;
+  if (info.isPlaylist) {
+    const choice = await askPlaylist(info);
+    if (choice === 'cancel') return backToReady();
+    state.playlist = choice === 'all';
+    if (!state.playlist) state.title = null;
+  }
+  await convert();
+}
+
+function askPlaylist(info) {
+  const dialog = $('playlist');
+  const songs = info.count === 1 ? '1 song' : `${info.count} songs`;
+  $('playlist-text').textContent = `“${info.title || 'This playlist'}” has ${songs}. Do you want all of them?`;
+  $('playlist-all').textContent = `Convert all ${songs}`;
+  $('playlist-one').hidden = !info.singleUrl;
+  dialog.returnValue = '';
+  dialog.showModal();
+  return new Promise((resolve) => dialog.addEventListener('close', () => resolve(dialog.returnValue || 'cancel'), { once: true }));
+}
+
+const formatName = () => FORMAT_NAMES[state.format];
+
+window.earful.onProgress((update) => {
+  const playlist = state.playlist && update.count > 1;
+  const index = update.index || 1;
+  const prefix = playlist ? `Song ${index} of ${update.count}: ` : '';
+  // Downloading fills the first 85% of each song, turning it into the Format the rest.
+  const songShare = update.type === 'downloading' ? (update.fraction ?? 0) * 0.85 : update.done ? 1 : 0.9;
+  const value = playlist ? (index - 1 + songShare) / update.count : songShare;
+  if (update.type === 'downloading') {
+    // Unknown size: keep the needle sweeping rather than show an empty dial.
+    if (update.fraction == null) return setProgress(null, `${prefix}Downloading`);
+    const percent = update.fraction == null ? '' : `${Math.round(update.fraction * 100)}%`;
+    setProgress(value, `${prefix}Downloading`, percent);
+  } else {
+    setProgress(value, `${prefix}Turning it into ${formatName()}`);
+  }
+});
+
+async function convert() {
+  $('work-title').textContent = state.title || (state.playlist ? 'Your playlist' : 'Your song');
+  setProgress(0, 'Starting');
+  try {
+    const result = await window.earful.convert({ link: state.link, format: state.format, playlist: state.playlist });
+    if (result.cancelled) return backToReady();
+    state.names = result.names;
+    finish();
+  } catch (err) {
+    fail(readError(err));
+  }
+}
+
+$('cancel').addEventListener('click', () => {
+  $('cancel').disabled = true;
+  setProgress(null, 'Stopping');
+  window.earful.cancel();
+});
+
+// ---- Done ----
+
+function finish() {
+  const saved = state.names.length;
+  const many = state.playlist;
+  $('done-title').textContent = many ? `Saved ${saved} ${saved === 1 ? 'song' : 'songs'}` : 'Saved';
+  const missed = many ? state.count - saved : 0;
+  $('done-name').textContent = many
+    ? (missed > 0 ? `${missed} couldn’t be converted. They may be private or removed.` : state.title || '')
+    : state.names[0];
+  $('play').textContent = many ? 'Play the first song' : 'Play';
+  show('done');
+}
+
+$('play').addEventListener('click', async () => notice(await window.earful.play(0)));
+$('show').addEventListener('click', async () => notice(await window.earful.showFile(0)));
+$('again').addEventListener('click', () => {
+  $('link').value = '';
+  setPasteNote(false);
+  show('ready');
+  $('link').focus();
+  fillFromClipboard();
+});
+
+// ---- Error ----
+
+function fail({ message, details }) {
+  $('error-message').textContent = message;
+  state.details = `Earful error\nLink: ${state.link}\nFormat: ${state.format}\n\n${message}\n\n${details || ''}`;
+  $('copy-details').textContent = 'Copy details for whoever helps you';
+  show('error');
+}
+
+$('retry').addEventListener('click', () => start());
+$('different').addEventListener('click', () => { show('ready'); $('link').select(); });
+$('copy-details').addEventListener('click', async () => {
+  await window.earful.copy(state.details);
+  $('copy-details').textContent = 'Copied. Paste it into an email or message.';
+});
+
+$('open-folder').addEventListener('click', async () => notice(await window.earful.openFolder()));
+
+fillFromClipboard().then(() => $('link').focus());
