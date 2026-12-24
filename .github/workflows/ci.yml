@@ -1,0 +1,44 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - name: Build installer
+        run: npm run dist
+      - name: Install silently, as Ben would
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\Earful-Setup-*.exe | Select-Object -First 1
+          Start-Process -Wait -FilePath $setup.FullName -ArgumentList '/S'
+          $exe = "$env:LOCALAPPDATA\Programs\Earful\Earful.exe"
+          if (-not (Test-Path $exe)) { throw "Earful.exe not installed at $exe" }
+          "EARFUL_EXE=$exe" >> $env:GITHUB_ENV
+          Get-ChildItem "$env:LOCALAPPDATA\Programs\Earful\resources\engine"
+      - name: End-to-end tests on the installed app
+        run: npx playwright test
+        env: { SKIP_YOUTUBE: '1' }
+      # YouTube often blocks datacenter IPs, so this one reports but doesn't fail the build.
+      - name: YouTube (informational)
+        continue-on-error: true
+        run: npx playwright test -g "YouTube"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: screens-and-installer
+          path: |
+            test-results/
+            dist/Earful-Setup-*.exe
+          retention-days: 7
