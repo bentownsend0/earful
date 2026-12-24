@@ -1,0 +1,79 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const e = require('../src/engine');
+
+test('checkLink accepts web links and rejects everything else', () => {
+  assert.equal(e.checkLink('  https://youtu.be/abc  '), 'https://youtu.be/abc');
+  assert.throws(() => e.checkLink('hello'), /doesn't look like a link/);
+  assert.throws(() => e.checkLink('file:///C:/secret'), /https/);
+  assert.throws(() => e.checkLink('--exec calc'), /doesn't look like a link/);
+});
+
+test('convertArgs puts the Link after -- and picks the Format', () => {
+  const args = e.convertArgs({ url: 'https://x.test/v', format: 'flac', playlist: false, workDir: 'O', tempDir: 'T', ffmpeg: 'F' });
+  assert.deepEqual(args.slice(-2), ['--', 'https://x.test/v']);
+  assert.equal(args[args.indexOf('--audio-format') + 1], 'flac');
+  assert.ok(args.includes('--no-playlist'));
+  assert.ok(!args.includes('--ignore-errors'));
+  assert.equal(args[args.indexOf('--ffmpeg-location') + 1], 'F');
+  assert.ok(!args.includes('--js-runtimes'));
+  assert.deepEqual(e.probeArgs('u', 'D').slice(-4), ['--js-runtimes', 'deno:D', '--', 'u']);
+  assert.throws(() => e.convertArgs({ url: 'u', format: 'exe' }), /Unknown format/);
+});
+
+test('convertArgs caps a Playlist at the agreed count and ignores PC config', () => {
+  const args = e.convertArgs({ url: 'u', format: 'mp3', playlist: true, count: 7, workDir: 'O', tempDir: 'T' });
+  assert.ok(args.includes('--yes-playlist'));
+  assert.equal(args[args.indexOf('--max-downloads') + 1], '7');
+  assert.equal(args[args.indexOf('--playlist-items') + 1], '1:7');
+  assert.ok(!args.includes('--ignore-errors') && !args.includes('--ffmpeg-location'));
+  assert.deepEqual(args.slice(0, 4), e.BASE);
+  assert.equal(e.convertArgs({ url: 'u', format: 'mp3', playlist: false, workDir: 'W', tempDir: 'T' })[e.convertArgs({ url: 'u', format: 'mp3', playlist: false, workDir: 'W', tempDir: 'T' }).indexOf('--max-downloads') + 1], '1');
+});
+
+test('parseLine reads progress, conversion and file lines', () => {
+  assert.deepEqual(e.parseLine('EARFUL|50|200|NA|NA|NA'), { type: 'downloading', fraction: 0.25, index: null, count: null });
+  assert.deepEqual(e.parseLine('EARFUL|50|NA|100|3|12'), { type: 'downloading', fraction: 0.5, index: 3, count: 12 });
+  assert.equal(e.parseLine('EARFUL|50|NA|NA|NA|NA').fraction, null);
+  assert.deepEqual(e.parseLine('EARFUL_PP|finished|NA|NA'), { type: 'converting', done: true, index: null, count: null });
+  assert.equal(e.parseLine('[youtube] abc: Downloading webpage'), null);
+});
+
+test('readProbe spots Playlists', () => {
+  const single = e.readProbe('https://youtu.be/a', JSON.stringify({ _type: 'video', title: 'Song' }));
+  assert.deepEqual(single, { title: 'Song', isPlaylist: false, count: 1, singleUrl: null });
+  const list = e.readProbe('https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=b', JSON.stringify({ _type: 'playlist', title: 'Mix', entries: [{}, {}, {}] }));
+  assert.deepEqual(list, { title: 'Mix', isPlaylist: true, count: 3, singleUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' });
+  // A v= parameter on another site doesn't prove the Link names one song.
+  assert.equal(e.readProbe('https://x.test/p?v=dQw4w9WgXcQ', JSON.stringify({ _type: 'playlist', entries: [{}, {}] })).singleUrl, null);
+  assert.throws(() => e.readProbe('https://x.test/p', JSON.stringify({ _type: 'playlist', entries: [{ _type: 'playlist' }, {}] })), /how many songs/);
+  const parts = e.readProbe('https://x.test/v', JSON.stringify({ _type: 'multi_video', entries: [{}, {}] }));
+  assert.equal(parts.isPlaylist, true);
+  assert.equal(parts.count, 2);
+  assert.throws(() => e.readProbe('https://x.test/p', JSON.stringify({ _type: 'playlist', entries: [] })), /how many songs/);
+});
+
+test('savedName strips only the ordering number', () => {
+  assert.equal(e.savedName('00002 Intro.mp3'), 'Intro.mp3');
+  assert.equal(e.savedName('00003 12345 Main Street.mp3'), '12345 Main Street.mp3');
+});
+
+test('short YouTube links still offer just this song', () => {
+  const probe = JSON.stringify({ _type: 'playlist', entries: [{}, {}] });
+  assert.equal(e.readProbe('https://youtu.be/dQw4w9WgXcQ?list=x', probe).singleUrl, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+  assert.equal(e.readProbe('https://youtu.be/bad?list=x', probe).singleUrl, null);
+});
+
+test('freeName never reuses a taken name', () => {
+  const taken = new Set(['Intro.mp3', 'Intro (2).mp3']);
+  assert.equal(e.freeName('Intro.mp3', (n) => taken.has(n)), 'Intro (3).mp3');
+  assert.equal(e.freeName('Outro.mp3', (n) => taken.has(n)), 'Outro.mp3');
+});
+
+test('friendlyError explains common failures in plain words', () => {
+  assert.match(e.friendlyError('ERROR: [youtube] x: Private video'), /private/);
+  assert.match(e.friendlyError("ERROR: Sign in to confirm you're not a bot"), /robot/);
+  assert.match(e.friendlyError('ERROR: Unsupported URL: https://example.com'), /can\u2019t find any sound/);
+  assert.match(e.friendlyError('urlopen error [Errno 11001] getaddrinfo failed'), /internet/);
+  assert.match(e.friendlyError('weird'), /Something went wrong/);
+});
