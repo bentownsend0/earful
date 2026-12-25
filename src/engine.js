@@ -124,4 +124,20 @@ function friendlyError(stderr) {
 
 const savedName = (name) => name.replace(/^\d{5,} /, '');
 
-module.exports = { FORMATS, BASE, freeName, savedName, checkLink, probeArgs, readProbe, convertArgs, parseLine, friendlyError };
+// yt-dlp versions look like 2026.12.12 or 2026.12.12.1. True if a is newer than b.
+function versionNewer(a, b) {
+  const pa = String(a).trim().split('.').map(Number);
+  const pb = String(b).trim().split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] || 0;
+    const y = pb[i] || 0;
+    if (x !== y) return x > y;
+  }
+  return false;
+}
+
+// True if `ls -le` output has an ACL entry that grants anything. Deny entries (macOS puts
+// "group:everyone deny delete" on home folders) are fine.
+const aclAllows = (listing) => /^\s*\d+: .*\sallow\s/m.test(listing);
+
+module.exports = { FORMATS, BASE, versionNewer, aclAllows, freeName, savedName, checkLink, probeArgs, readProbe, convertArgs, parseLine, friendlyError };

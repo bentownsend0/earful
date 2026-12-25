@@ -16,6 +16,7 @@ npm start            # runs from source; needs yt-dlp, ffmpeg and deno on PATH
 npm test             # unit tests
 npm run e2e          # Playwright drives the real app (needs network)
 npm run dist         # fetches the Windows engine and builds the installer
+npm run dist:mac     # fetches the Mac engine and builds the Apple Silicon zip and dmg
 ```
 
 CI builds the installer on a Windows runner, installs it silently and runs the end-to-end tests against the installed app. Pushing a `v*` tag builds a draft release after approval. Ben signs and publishes it with `npm run sign-release -- vX.Y.Z`. Installed copies only install signed releases, 3 days after they first see them (ADR 0005).
