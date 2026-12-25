@@ -1,7 +1,7 @@
 {
   "name": "riplay",
   "productName": "Riplay",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Turn a video or song link into an audio file.",
   "main": "main.js",
   "private": true,
