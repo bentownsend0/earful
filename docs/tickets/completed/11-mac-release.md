@@ -12,3 +12,7 @@ Part of ADR 0006. Needs ticket 10.
 No public Mac release yet: the first one ships with the updater (ticket 12). Test the Mac signing against a draft release with `--sign-only`, or against the fake `gh`.
 
 Done when a draft release with both platforms' files signs cleanly, a mismatched file is refused, and `verify-installer` passes for both.
+
+## Outcome
+
+Built in PR #6. The v0.2.0 draft release held both platforms' files. `sign-release -- v0.2.0 --sign-only` verified the attestations and signed it, then `sign-release -- v0.2.0` published it. `verify-installer` passed for the exe and, with `--mac`, for the dmg. `test/trust.test.js` covers the mismatched and wrong-platform files.
