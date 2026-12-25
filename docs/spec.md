@@ -1,6 +1,6 @@
 # Riplay spec
 
-Riplay turns a Link from YouTube, Vimeo, SoundCloud or similar sites into an audio file on a Windows PC. It's built for one person in their 60s: capable, not technical.
+Riplay turns a Link from YouTube, Vimeo, SoundCloud or similar sites into an audio file on a Windows PC. An Apple Silicon Mac build ships too, so Ben can use and test it himself (ADR 0006). It's built for one person in their 60s: capable, not technical.
 
 ## The flow
 
@@ -15,7 +15,7 @@ Files go to the Riplay folder (`Music\Riplay`) at the best quality the Format al
 
 ## Non-goals
 
-Sign-in, hosting, macOS builds, trimming, editing tags, a download history.
+Sign-in, hosting, Intel Mac builds, trimming, editing tags, a download history.
 
 ## Decisions
 

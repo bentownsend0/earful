@@ -77,3 +77,18 @@ test('friendlyError explains common failures in plain words', () => {
   assert.match(e.friendlyError('urlopen error [Errno 11001] getaddrinfo failed'), /internet/);
   assert.match(e.friendlyError('weird'), /Something went wrong/);
 });
+
+test('versionNewer compares yt-dlp versions', () => {
+  const { versionNewer } = require('../src/engine');
+  assert.equal(versionNewer('2026.12.13', '2026.12.12'), true);
+  assert.equal(versionNewer('2026.12.12.1', '2026.12.12'), true);
+  assert.equal(versionNewer('2026.12.12', '2026.12.12\n'), false);
+  assert.equal(versionNewer('2026.11.30', '2026.12.01'), false);
+});
+
+test('aclAllows only flags ACL entries that grant access', () => {
+  const home = 'drwxr-x---+ 111 ben  staff  3552 Dec 25 00:40 /Users/ben\n 0: group:everyone deny delete\n';
+  assert.equal(e.aclAllows(home), false);
+  assert.equal(e.aclAllows('drwx------  4 ben  staff  128 Dec 25 00:34 /x/engine\n'), false);
+  assert.equal(e.aclAllows(home + ' 1: user:eve allow add_file,delete_child\n'), true);
+});

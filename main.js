@@ -15,7 +15,7 @@ const bundled = (name) => {
   return fs.existsSync(file) ? file : null;
 };
 // In development, fall back to yt-dlp and ffmpeg on PATH. Installed copies only run the bundled Engine.
-const ytdlp = bundled('yt-dlp') || (app.isPackaged ? null : 'yt-dlp');
+let ytdlp = bundled('yt-dlp') || (app.isPackaged ? null : 'yt-dlp');
 const ffmpeg = bundled('ffmpeg');
 const deno = bundled('deno');
 const outDir = process.env.RIPLAY_OUT_DIR || path.join(app.getPath('music'), 'Riplay');
@@ -24,17 +24,98 @@ let win;
 let job = null; // the conversion or lookup in progress: { cancelled, child }
 let saved = []; // files from the last finished Conversion; the renderer refers to them by index
 
-if (!app.requestSingleInstanceLock()) app.quit();
+const primary = app.requestSingleInstanceLock();
+if (!primary) app.quit();
 app.on('second-instance', () => {
   if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
 });
 
 // Keep yt-dlp current (ADR 0003). Conversions wait for this, up to 60s. RIPLAY_NO_UPDATE lets CI test the pinned Engine.
+// On Mac the app bundle is sealed by its signature and replaced by updates, so yt-dlp runs and updates a copy in
+// user data (ADR 0006). If that copy can't be made, Riplay runs the bundled one but never updates it.
 let updater = null;
-const engineReady = new Promise((resolve) => {
-  if (!bundled('yt-dlp') || process.env.RIPLAY_NO_UPDATE) return resolve();
-  updater = execFile(ytdlp, [...engine.BASE, '-U'], { timeout: 60_000, windowsHide: true }, () => resolve());
-});
+const engineReady = (async () => {
+  if (!primary || !bundled('yt-dlp')) return;
+  if (!isWindows && app.isPackaged) {
+    try {
+      ytdlp = await ytdlpCopy(ytdlp);
+    } catch (e) {
+      console.error(e); // not update.log: user data may be the unsafe folder
+      return;
+    }
+  }
+  if (process.env.RIPLAY_NO_UPDATE) return;
+  await new Promise((resolve) => {
+    updater = execFile(ytdlp, [...engine.BASE, '-U'], { timeout: 60_000, windowsHide: true }, () => resolve());
+  });
+})();
+
+function execText(file, args) {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, { timeout: 30_000 }, (e, stdout) => (e ? reject(e) : resolve(stdout.trim())));
+  });
+}
+
+// Only trusts a plain file or folder this user owns that nobody else can write to.
+function ours(file, kind) {
+  try {
+    const st = fs.lstatSync(file);
+    return st[kind]() && !st.isSymbolicLink() && st.uid === process.getuid() && (st.mode & 0o022) === 0;
+  } catch {
+    return false;
+  }
+}
+
+// Also checks every folder up to and including the home folder, and that no ACL lets anyone else in (macOS ACLs
+// bypass mode bits). Anything outside the home folder is refused.
+async function oursAll(file, kind) {
+  const home = app.getPath('home');
+  if (!file.startsWith(home + path.sep)) return false;
+  const chain = [];
+  for (let dir = path.dirname(file); dir.startsWith(home + path.sep); dir = path.dirname(dir)) chain.push(dir);
+  chain.push(home);
+  if (!ours(file, kind) || !chain.every((dir) => ours(dir, 'isDirectory'))) return false;
+  const listing = await execText('/bin/ls', ['-lde', file, ...chain]).catch(() => null);
+  return listing !== null && !engine.aclAllows(listing);
+}
+
+async function ytdlpCopy(bundledFile) {
+  const dir = path.join(app.getPath('userData'), 'engine');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!(await oursAll(dir, 'isDirectory'))) throw new Error(`Refusing to use ${dir}`);
+  const copy = path.join(dir, 'yt-dlp');
+  const stampFile = path.join(dir, 'bundled-yt-dlp');
+  const { size, mtimeMs } = fs.statSync(bundledFile);
+  const stamp = `${size}:${mtimeMs}`;
+  const good = (await oursAll(copy, 'isFile')) && (fs.statSync(copy).mode & 0o100) !== 0;
+  let lastStamp = null;
+  try { lastStamp = fs.readFileSync(stampFile, 'utf8'); } catch { /* first run */ }
+  if (good && lastStamp === stamp) return copy;
+  // A new Riplay version brought a different yt-dlp. Keep the copy if it has already updated past it.
+  // If either can't report its version, keep the copy, run the bundled one (not updated) this time, and compare again
+  // next launch.
+  const mine = good && await execText(copy, ['--version']).catch(() => {
+    throw new Error('Could not read the version of the yt-dlp copy');
+  });
+  if (mine) {
+    const shipped = await execText(bundledFile, ['--version']).catch(() => null);
+    if (!shipped) throw new Error('Could not read the version of the bundled yt-dlp');
+    if (!engine.versionNewer(shipped, mine)) {
+      fs.writeFileSync(stampFile, stamp);
+      return copy;
+    }
+  }
+  const tmp = path.join(dir, `.yt-dlp-${process.pid}-${Date.now()}`);
+  try {
+    fs.copyFileSync(bundledFile, tmp, fs.constants.COPYFILE_EXCL);
+    fs.chmodSync(tmp, 0o755);
+    fs.renameSync(tmp, copy); // atomic replace
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+  fs.writeFileSync(stampFile, stamp);
+  return copy;
+}
 
 const NO_ENGINE = 'Riplay is missing a part it needs. Reinstall Riplay, then try again.';
 
@@ -213,7 +294,8 @@ app.whenReady().then(() => {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
-  if (app.isPackaged && !process.env.RIPLAY_NO_UPDATE) selfUpdate().catch(logUpdate);
+  // shortcut: Windows only until the Mac updater lands (ticket 12).
+  if (isWindows && app.isPackaged && !process.env.RIPLAY_NO_UPDATE) selfUpdate().catch(logUpdate);
 });
 
 // Kept small and local so Ben can ask for it when an update doesn't arrive.

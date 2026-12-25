@@ -1,4 +1,4 @@
-// Downloads the Windows Engine (yt-dlp, ffmpeg, ffprobe, Deno) into engine/. Versions and SHA-256
+// Downloads the Engine (yt-dlp, ffmpeg, ffprobe, Deno) for Windows, or with `--platform mac` for Apple Silicon, into engine/. Versions and SHA-256
 // digests are pinned, so CI tests exactly what ships. See docs/adr/0003-bundled-engine.md.
 // To upgrade: change the version, then copy the digest from the publisher's checksum file.
 import { createHash } from 'node:crypto';
@@ -12,7 +12,7 @@ const engineDir = path.join(root, 'engine');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'riplay-engine-'));
 
 const FFMPEG = 'ffmpeg-N-130659-g2e805fa820-win64-gpl';
-const SOURCES = [
+const WIN = [
   {
     file: 'yt-dlp.exe',
     url: 'https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe',
@@ -31,6 +31,27 @@ const SOURCES = [
     extract: ['deno.exe'],
   },
 ];
+// ffmpeg for Apple Silicon: Martin Riedl's release builds, which publish a SHA-256 for each zip.
+const MAC_FFMPEG = 'https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1';
+const MAC = [
+  {
+    file: 'yt-dlp_macos',
+    as: 'yt-dlp',
+    url: 'https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_macos',
+    sha256: '1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619',
+  },
+  { file: 'ffmpeg.zip', url: `${MAC_FFMPEG}/ffmpeg.zip`, sha256: '1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1', extract: ['ffmpeg'] },
+  { file: 'ffprobe.zip', url: `${MAC_FFMPEG}/ffprobe.zip`, sha256: '6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd', extract: ['ffprobe'] },
+  {
+    file: 'deno-aarch64-apple-darwin.zip',
+    url: 'https://github.com/denoland/deno/releases/download/v2.9.10/deno-aarch64-apple-darwin.zip',
+    sha256: 'ca251cc3a3e5372d6e3e45fe897f618b85b810996d23397d5c07c2581e7d0b85',
+    extract: ['deno'],
+  },
+];
+const platform = process.argv.includes('--platform') ? process.argv[process.argv.indexOf('--platform') + 1] : 'win';
+const SOURCES = { win: WIN, mac: MAC }[platform];
+if (!SOURCES) throw new Error(`Unknown --platform ${platform}; use win or mac`);
 
 async function download(url) {
   const res = await fetch(url, { redirect: 'follow' });
@@ -48,7 +69,7 @@ for (const source of SOURCES) {
   const saved = path.join(work, source.file);
   fs.writeFileSync(saved, data);
   if (!source.extract) {
-    fs.copyFileSync(saved, path.join(engineDir, source.file));
+    fs.copyFileSync(saved, path.join(engineDir, source.as || source.file));
   } else {
     // tar reads zips on Windows 10+ and macOS.
     execFileSync('tar', ['-xf', saved, '-C', work, ...source.extract]);
@@ -57,5 +78,6 @@ for (const source of SOURCES) {
   console.log(`ok  ${source.file} (${(data.length / 1e6).toFixed(0)} MB)`);
 }
 
+for (const file of fs.readdirSync(engineDir)) fs.chmodSync(path.join(engineDir, file), 0o755);
 fs.rmSync(work, { recursive: true, force: true });
 console.log(`Engine ready in ${engineDir}:`, fs.readdirSync(engineDir).join(', '));

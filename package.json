@@ -10,6 +10,7 @@
     "test": "node --test test/*.test.js",
     "fetch-engine": "node scripts/fetch-engine.mjs",
     "dist": "npm run fetch-engine && electron-builder --win --publish never",
+    "dist:mac": "node scripts/fetch-engine.mjs --platform mac && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --publish never",
     "e2e": "playwright test",
     "sign-release": "node scripts/sign-release.mjs",
     "verify-installer": "node scripts/verify-installer.mjs"
@@ -57,6 +58,30 @@
       "createDesktopShortcut": "always",
       "createStartMenuShortcut": true,
       "shortcutName": "Riplay"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.music",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "artifactName": "Riplay-${version}-${arch}-mac.${ext}"
+    },
+    "dmg": {
+      "artifactName": "Riplay-${version}-${arch}.${ext}"
     },
     "publish": {
       "provider": "github",

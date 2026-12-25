@@ -42,3 +42,32 @@ jobs:
             test-results/
             dist/Riplay-Setup-*.exe
           retention-days: 7
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - name: Build the app (ad-hoc signed)
+        run: npm run dist:mac
+        # Ad-hoc signing needs no secrets, so it's safe on pull requests (electron-builder skips signing there by default).
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false', CSC_FOR_PULL_REQUEST: 'true' }
+      - name: Check the signature
+        run: codesign --verify --deep --strict dist/mac-arm64/Riplay.app && ls dist/mac-arm64/Riplay.app/Contents/Resources/engine
+      - name: End-to-end tests on the built app
+        run: npx playwright test
+        env:
+          SKIP_YOUTUBE: '1'
+          RIPLAY_EXE: ${{ github.workspace }}/dist/mac-arm64/Riplay.app/Contents/MacOS/Riplay
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: mac-screens-and-dmg
+          path: |
+            test-results/
+            dist/Riplay-*.dmg
+          retention-days: 7
