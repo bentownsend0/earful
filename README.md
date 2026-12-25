@@ -6,9 +6,7 @@ Made for one person, so it does one thing and keeps the screen simple.
 
 ## Install
 
-Download `Riplay-Setup-<version>.exe` from [Releases](https://github.com/bentownsend0/riplay/releases/latest) and run it. The installer isn't signed, so Windows SmartScreen will warn you. Click **More info**, then **Run anyway**. Riplay updates itself after that.
-
-See [docs/install-guide.md](docs/install-guide.md).
+Don't download the installer from Releases and run it as-is. It isn't code-signed, and nothing checks it until Riplay is installed. Follow [docs/install-guide.md](docs/install-guide.md): check the installer with `npm run verify-installer` on a trusted machine, then copy it to the PC on a USB stick. Riplay checks every update after that.
 
 ## Develop
 
