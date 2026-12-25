@@ -3,3 +3,6 @@ dist/
 engine/
 test-results/
 playwright-report/
+helper/
+dist-rehearsal/
+.DS_Store

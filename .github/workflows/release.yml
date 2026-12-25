@@ -32,21 +32,59 @@ jobs:
             dist/latest.yml
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: release
+          name: release-win
           path: |
             dist/Riplay-Setup-*.exe
             dist/Riplay-Setup-*.exe.blockmap
             dist/latest.yml
+  # Apple Silicon, ad-hoc signed (ADR 0006). Same rules as the Windows build: read-only, attested.
+  build-mac:
+    runs-on: macos-latest
+    permissions:
+      contents: read
+      id-token: write # provenance attestation only
+      attestations: write
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - name: Tag must match package.json
+        run: test "${GITHUB_REF_NAME}" = "v$(node -p 'require("./package.json").version')"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist:mac
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+      - name: Check the signature and the bundled helper
+        run: |
+          codesign --verify --deep --strict dist/mac-arm64/Riplay.app
+          test -x dist/mac-arm64/Riplay.app/Contents/Resources/helper/riplay-swap
+          # A rehearsal build's test feed and key must never ship.
+          node -e "const p = JSON.parse(require('@electron/asar').extractFile('dist/mac-arm64/Riplay.app/Contents/Resources/app.asar', 'package.json')); if (p.riplayRehearsal) { console.error('Rehearsal settings in a release build'); process.exit(1); }"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/Riplay-*-arm64-mac.zip
+            dist/Riplay-*-arm64.dmg
+            dist/latest-mac.yml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-mac
+          path: |
+            dist/Riplay-*-arm64-mac.zip
+            dist/Riplay-*-arm64.dmg
+            dist/latest-mac.yml
   # Waits for Ben's approval, then makes a draft. A draft reaches nobody until Ben signs and publishes it (ADR 0005).
   publish:
-    needs: build
+    needs: [build, build-mac]
     runs-on: ubuntu-latest
     environment: release
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with: { name: release, path: release }
+        with: { pattern: 'release-*', merge-multiple: true, path: release }
       - name: Create a draft release for Ben to sign
         env: { GH_TOKEN: '${{ github.token }}' }
         run: gh release create "$GITHUB_REF_NAME" release/* --draft --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "Riplay $GITHUB_REF_NAME"
