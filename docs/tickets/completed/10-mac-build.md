@@ -8,3 +8,7 @@ Part of ADR 0006.
 - CI: a `macos-latest` job runs the unit tests and the e2e suite against the packaged Mac app.
 
 Done when the dmg built on Ben's Mac installs (drag to Applications, eject, open it from Applications, then Open Anyway when macOS blocks it), converts a YouTube and a SoundCloud link, and CI is green on both platforms.
+
+## Outcome
+
+Built in PR #5. CI runs the unit and e2e tests on `windows-latest` and `macos-latest`, and both passed. Ben installed the v0.2.0 dmg from the release on his Mac, opened it with Open Anyway, and reported that it works.
