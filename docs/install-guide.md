@@ -4,28 +4,29 @@ You install it once. After that it updates itself.
 
 ## Install
 
-1. On your Mac, use the installer `npm run sign-release` printed as verified, and copy it to a USB stick. Don't download it on his PC: until Riplay is installed, nothing checks that the file on GitHub is yours. If that copy is gone, run `npm run verify-installer -- v<version>` on your Mac. It downloads the published installer, checks the signed `latest.yml` with the Release key in your checkout, and prints the verified file's path.
+1. On your Mac, use the installer path `npm run sign-release` printed as verified, and copy that file to a USB stick. Don't download it on his PC: until Riplay is installed, nothing checks that the file on GitHub is yours. If that copy is gone (it sits in a temp folder), run `npm run verify-installer -- v<version>` on your Mac. It downloads the published `latest.yml`, `latest.yml.sig` and installer, checks the signature with the public Release key built into your checkout, checks the signed version matches the tag, and checks the installer's SHA-512 against the signed manifest. Use only the file it prints after `Verified:`. If it prints an error, don't install anything.
 2. On his PC, run it from the USB stick. Windows SmartScreen says "Windows protected your PC" because the installer isn't signed. Click **More info**, then **Run anyway**.
-3. It installs without asking anything and puts an **Riplay** shortcut on the desktop and in the Start menu. Windows doesn't ask for an admin password because it installs for his user account only.
+3. It installs without asking anything and puts a **Riplay** shortcut on the desktop and in the Start menu. Windows doesn't ask for an admin password because it installs for his user account only.
 
 ## Check it works
 
 1. Open Riplay from the desktop.
 2. Paste a short song link, for example `https://soundcloud.com/forss/flickermood`, and click **Convert to MP3**.
 3. Click **Play** when it says Saved. The file is in `Music\Riplay`.
-4. Try a YouTube link too. YouTube changes often. Riplay updates its download engine every time it opens, so give it a minute on first launch.
+4. Try a YouTube link too. YouTube changes often. Riplay checks for a newer download engine every time it opens (a conversion waits up to a minute for that check), so the first launch can be slow.
 5. Print [how-to.html](how-to.html) (open it in a browser, then Ctrl + P) and leave it by the PC.
 
 ## When something breaks
 
 - On the error screen he can click **Copy details for whoever helps you** and paste the result into an email to you.
-- Most YouTube breakages fix themselves: close Riplay, wait a day, then open it again so the engine updates.
+- Most YouTube breakages fix themselves once yt-dlp ships a fix, usually within days: close Riplay and open it again later so it picks up the new engine.
 - To ship an app fix:
   1. Bump `version` in `package.json`, merge to `main`, then pull `main` on your Mac and check it's the code you expect.
   2. Tag that commit locally and push the tag (`git tag v0.1.1 && git push origin v0.1.1`). The tag must be on the commit with the version bump.
   3. Approve the **release** deployment on the workflow run in GitHub Actions. It creates a draft release.
-  4. Run `npm run sign-release -- v0.1.1` on your Mac. It checks GitHub built the draft from your tagged commit, signs it with the Release key and publishes it (ADR 0005). It refuses a release that's already published.
-  5. His copy checks each time it opens. Three days after it first sees the release, the next launch downloads it in the background and installs it when he closes Riplay.
+  4. Run `npm run sign-release -- v0.1.1` on your Mac. It downloads the draft's installer and `latest.yml`, checks GitHub's build attestations prove both were built by this repo's release workflow from your local tag's commit, checks the manifest's version and installer hash, signs `latest.yml` with the Release key and publishes the draft (ADR 0005). It refuses a release that's already published.
+  5. Run `npm run verify-installer -- v0.1.1` to check the files people can now download from the published release.
+  6. His copy checks each time it opens. Three days after it first sees the release, a launch downloads and checks it in the background. If that finishes before he closes Riplay, it installs on close; otherwise it tries again next time.
 - Keep a backup of `~/.config/riplay/release-key.pem` in your password manager. If it's lost, his copy can't update and Riplay has to be reinstalled by hand.
-- If an update doesn't arrive, `%APPDATA%\Riplay\update.log` says why.
+- If an update doesn't arrive, first check it's been more than three days since his copy first saw it and that the release has `latest.yml.sig`. Errors (bad signature, failed download, hash mismatch) go to `%APPDATA%\Riplay\update.log`. The three-day wait itself isn't logged.
 - To uninstall: Settings → Apps → Riplay → Uninstall. His converted files stay in `Music\Riplay`.
