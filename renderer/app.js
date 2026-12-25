@@ -6,6 +6,7 @@ const state = { link: '', format: 'mp3', even: false, playlist: false, count: 1,
 function show(screen) {
   for (const id of ['ready', 'working', 'done', 'error']) $(id).hidden = id !== screen;
   notice('');
+  if (screen === 'ready') showRecent();
   // Move focus to the new screen's heading so keyboard and screen reader users follow along.
   const heading = $(screen).querySelector('h1');
   if (screen !== 'ready') heading.focus();
@@ -179,6 +180,34 @@ $('cancel').addEventListener('click', () => {
   window.riplay.cancel();
 });
 
+// ---- Recent songs ----
+
+async function showRecent() {
+  const names = await window.riplay.recent().catch(() => []);
+  const list = $('recent-list');
+  list.replaceChildren(...names.map((name, index) => {
+    const row = document.createElement('li');
+    const label = document.createElement('span');
+    label.className = 'recent-name';
+    label.textContent = name;
+    const play = document.createElement('button');
+    play.type = 'button';
+    play.className = 'small';
+    play.textContent = 'Play';
+    play.setAttribute('aria-label', `Play ${name}`);
+    play.addEventListener('click', async () => notice(await window.riplay.playRecent(index)));
+    const where = document.createElement('button');
+    where.type = 'button';
+    where.className = 'small';
+    where.textContent = 'Show in folder';
+    where.setAttribute('aria-label', `Show ${name} in folder`);
+    where.addEventListener('click', async () => notice(await window.riplay.showRecent(index)));
+    row.append(label, play, where);
+    return row;
+  }));
+  $('recent').hidden = names.length === 0;
+}
+
 // ---- Done ----
 
 function finish() {
@@ -221,4 +250,5 @@ $('copy-details').addEventListener('click', async () => {
 
 $('open-folder').addEventListener('click', async () => notice(await window.riplay.openFolder()));
 
+showRecent();
 fillFromClipboard().then(() => $('link').focus());

@@ -11,13 +11,21 @@ const SOUNDCLOUD_SET = 'https://soundcloud.com/forss/sets/soulhack';
 const YOUTUBE = 'https://www.youtube.com/watch?v=jNQXAC9IVRw'; // "Me at the zoo", 19 seconds
 
 let app, page, outDir;
+// Its own user data for the whole run, inside the home folder because the Mac build only trusts user data there.
+const userData = fs.mkdtempSync(path.join(os.homedir(), '.riplay-e2e-'));
+test.afterAll(() => fs.rmSync(userData, { recursive: true, force: true }));
+const launchEnv = () => ({ ...process.env, RIPLAY_OUT_DIR: outDir, RIPLAY_NO_UPDATE: '1', RIPLAY_USER_DATA: userData });
+const launch = () => (process.env.RIPLAY_EXE
+  ? _electron.launch({ executablePath: process.env.RIPLAY_EXE, env: launchEnv() })
+  : _electron.launch({ args: ['.'], env: launchEnv() }));
 
 test.beforeEach(async () => {
-  outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'riplay-e2e-'));
-  const env = { ...process.env, RIPLAY_OUT_DIR: outDir, RIPLAY_NO_UPDATE: '1' };
-  app = process.env.RIPLAY_EXE
-    ? await _electron.launch({ executablePath: process.env.RIPLAY_EXE, env })
-    : await _electron.launch({ args: ['.'], env });
+  // Inside user data, so it's in the home folder too: the Mac build only plays Recent songs from a folder nobody else can change.
+  // Reached through a link, so the tests can tell a song's path from its real path.
+  const real = fs.mkdtempSync(path.join(userData, 'out-'));
+  outDir = `${real}-link`;
+  fs.symlinkSync(real, outDir, 'junction');
+  app = await launch();
   page = await app.firstWindow();
   await page.setViewportSize({ width: 640, height: 720 }).catch(() => {});
   await app.evaluate(({ clipboard }) => clipboard.writeText(''));
@@ -74,6 +82,16 @@ test('converts a SoundCloud song to MP3', async () => {
   expect(fs.readdirSync(outDir)).toEqual(['Forss - Flickermood.mp3']);
   await expect(page.locator('#done-name')).toHaveText('Forss - Flickermood.mp3');
   expect(coverArt(path.join(outDir, 'Forss - Flickermood.mp3'))).not.toBeNull();
+  // Play opens the song's real path, and refuses a folder put in its place.
+  const song = path.join(outDir, 'Forss - Flickermood.mp3');
+  await app.evaluate(({ shell }) => { shell.openPath = async (file) => { globalThis.opened = file; return ''; }; });
+  await page.click('#play');
+  await expect.poll(() => app.evaluate(() => globalThis.opened)).toBe(fs.realpathSync.native(song));
+  fs.renameSync(song, `${song}.bak`);
+  fs.mkdirSync(song);
+  expect(await page.evaluate(() => window.riplay.play(0))).toMatch(/couldn’t open/);
+  fs.rmdirSync(song);
+  fs.renameSync(`${song}.bak`, song);
   // The page can only ask for files this Conversion saved.
   expect(await page.evaluate(() => window.riplay.play(5))).toMatch(/couldn’t open/);
 });
@@ -102,11 +120,40 @@ test('Even volume levels the song, keeps its Cover art, and is remembered', asyn
   expect(coverArt(file)).not.toBeNull();
   // Relaunch: the box stays ticked.
   await app.close();
-  app = process.env.RIPLAY_EXE
-    ? await _electron.launch({ executablePath: process.env.RIPLAY_EXE, env: { ...process.env, RIPLAY_OUT_DIR: outDir, RIPLAY_NO_UPDATE: '1' } })
-    : await _electron.launch({ args: ['.'], env: { ...process.env, RIPLAY_OUT_DIR: outDir, RIPLAY_NO_UPDATE: '1' } });
+  app = await launch();
   page = await app.firstWindow();
   await expect(page.locator('#even')).toBeChecked();
+});
+
+test('Recent songs lists a converted song after a relaunch, and only songs still in the Riplay folder', async () => {
+  await expect(page.locator('#recent')).toBeHidden();
+  await convert(SOUNDCLOUD);
+  await expect(page.locator('#done')).toBeVisible({ timeout: 120_000 });
+  await app.close();
+  app = await launch();
+  page = await app.firstWindow();
+  await page.setViewportSize({ width: 640, height: 900 }).catch(() => {});
+  await expect(page.locator('#recent')).toBeVisible();
+  await expect(page.locator('#recent-list li')).toHaveCount(1);
+  await expect(page.locator('#recent-list .recent-name')).toHaveText('Forss - Flickermood.mp3');
+  await shot('5-recent-songs');
+  // Play and Show in folder hand the shell the song's real path, not the one in the list.
+  const real = fs.realpathSync.native(path.join(outDir, 'Forss - Flickermood.mp3'));
+  expect(real).not.toBe(path.join(outDir, 'Forss - Flickermood.mp3'));
+  await app.evaluate(({ shell }) => {
+    shell.openPath = async (file) => { globalThis.opened = file; return ''; };
+    shell.showItemInFolder = (file) => { globalThis.shown = file; };
+  });
+  await page.click('#recent-list button:has-text("Play")');
+  await expect.poll(() => app.evaluate(() => globalThis.opened)).toBe(real);
+  await page.click('#recent-list button:has-text("Show in folder")');
+  await expect.poll(() => app.evaluate(() => globalThis.shown)).toBe(real);
+  // The page can only ask for songs in the list it was given.
+  expect(await page.evaluate(() => window.riplay.playRecent(5))).toMatch(/couldn’t open/);
+  // A song moved out of the Riplay folder drops out of the list.
+  fs.renameSync(path.join(outDir, 'Forss - Flickermood.mp3'), path.join(userData, 'moved.mp3'));
+  await page.reload();
+  await expect(page.locator('#recent')).toBeHidden();
 });
 
 test('fills the link from the clipboard', async () => {
