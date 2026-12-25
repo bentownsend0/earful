@@ -1,7 +1,7 @@
 {
   "name": "riplay",
   "productName": "Riplay",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Turn a video or song link into an audio file.",
   "main": "main.js",
   "private": true,
@@ -10,10 +10,11 @@
     "test": "node --test test/*.test.js",
     "fetch-engine": "node scripts/fetch-engine.mjs",
     "dist": "npm run fetch-engine && electron-builder --win --publish never",
-    "dist:mac": "node scripts/fetch-engine.mjs --platform mac && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --publish never",
+    "dist:mac": "node scripts/fetch-engine.mjs --platform mac && node scripts/build-swap.mjs && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --publish never",
     "e2e": "playwright test",
     "sign-release": "node scripts/sign-release.mjs",
-    "verify-installer": "node scripts/verify-installer.mjs"
+    "verify-installer": "node scripts/verify-installer.mjs",
+    "rehearse-mac-update": "node scripts/rehearse-mac-update.mjs"
   },
   "repository": "github:bentownsend0/riplay",
   "license": "MIT",
@@ -78,7 +79,13 @@
       "category": "public.app-category.music",
       "identity": "-",
       "hardenedRuntime": false,
-      "artifactName": "Riplay-${version}-${arch}-mac.${ext}"
+      "artifactName": "Riplay-${version}-${arch}-mac.${ext}",
+      "extraResources": [
+        {
+          "from": "helper",
+          "to": "helper"
+        }
+      ]
     },
     "dmg": {
       "artifactName": "Riplay-${version}-${arch}.${ext}"

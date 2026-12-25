@@ -7,8 +7,13 @@ const { fileURLToPath } = require('node:url');
 const { StringDecoder } = require('node:string_decoder');
 const engine = require('./src/engine');
 const trust = require('./src/trust');
+const macUpdate = require('./src/macupdate');
 
 const isWindows = process.platform === 'win32';
+const isMac = process.platform === 'darwin';
+// Only a rehearsal build (scripts/rehearse-mac-update.mjs) has this, sealed into its own package.json: a local feed,
+// a test key and a short wait. Release builds never set it.
+const rehearsal = app.isPackaged ? require('./package.json').riplayRehearsal : undefined;
 const engineDir = app.isPackaged ? path.join(process.resourcesPath, 'engine') : path.join(__dirname, 'engine');
 const bundled = (name) => {
   const file = path.join(engineDir, isWindows ? `${name}.exe` : name);
@@ -26,6 +31,17 @@ let saved = []; // files from the last finished Conversion; the renderer refers 
 
 const primary = app.requestSingleInstanceLock();
 if (!primary) app.quit();
+
+// Mac: if Riplay was reopened while the previous one's update is still installing, wait for the install to finish
+// before touching the engine copy or opening a window, then restart from the new app (ADR 0006). Marks are only
+// believed in an update folder nobody else can write to. If the install takes over 3 minutes, Riplay opens anyway.
+const macInstallWait = (async () => {
+  if (!isMac || !primary || !app.isPackaged) return false;
+  const root = path.join(app.getPath('userData'), 'update');
+  if (!macUpdate.installing(root) || !(await oursAll(root, 'isDirectory'))) return false;
+  for (let i = 0; i < 1800 && macUpdate.installing(root); i++) await new Promise((r) => setTimeout(r, 100));
+  return !macUpdate.installing(root);
+})();
 app.on('second-instance', () => {
   if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
 });
@@ -35,7 +51,7 @@ app.on('second-instance', () => {
 // user data (ADR 0006). If that copy can't be made, Riplay runs the bundled one but never updates it.
 let updater = null;
 const engineReady = (async () => {
-  if (!primary || !bundled('yt-dlp')) return;
+  if (!primary || (await macInstallWait) || !bundled('yt-dlp')) return;
   if (!isWindows && app.isPackaged) {
     try {
       ytdlp = await ytdlpCopy(ytdlp);
@@ -46,7 +62,11 @@ const engineReady = (async () => {
   }
   if (process.env.RIPLAY_NO_UPDATE) return;
   await new Promise((resolve) => {
-    updater = execFile(ytdlp, [...engine.BASE, '-U'], { timeout: 60_000, windowsHide: true }, () => resolve());
+    updater = spawn(ytdlp, [...engine.BASE, '-U'], { windowsHide: true, detached: !isWindows, stdio: 'ignore' });
+    track(updater);
+    const timer = setTimeout(() => kill(updater), 60_000);
+    updater.on('error', resolve);
+    updater.on('close', () => { clearTimeout(timer); resolve(); });
   });
 })();
 
@@ -54,6 +74,25 @@ function execText(file, args) {
   return new Promise((resolve, reject) => {
     execFile(file, args, { timeout: 30_000 }, (e, stdout) => (e ? reject(e) : resolve(stdout.trim())));
   });
+}
+
+// Mac: a file is also only trusted if every folder above the home folder, up to /, is owned by root or this user
+// and writable by nobody else.
+function trustedAbove(home) {
+  const dirs = [];
+  for (let dir = path.dirname(home); ; dir = path.dirname(dir)) {
+    dirs.push(dir);
+    if (dir === path.dirname(dir)) break;
+  }
+  const ok = dirs.every((dir) => {
+    try {
+      const st = fs.lstatSync(dir);
+      return st.isDirectory() && (st.uid === 0 || st.uid === process.getuid()) && (st.mode & 0o022) === 0;
+    } catch {
+      return false;
+    }
+  });
+  return ok ? dirs : null;
 }
 
 // Only trusts a plain file or folder this user owns that nobody else can write to.
@@ -74,8 +113,9 @@ async function oursAll(file, kind) {
   const chain = [];
   for (let dir = path.dirname(file); dir.startsWith(home + path.sep); dir = path.dirname(dir)) chain.push(dir);
   chain.push(home);
-  if (!ours(file, kind) || !chain.every((dir) => ours(dir, 'isDirectory'))) return false;
-  const listing = await execText('/bin/ls', ['-lde', file, ...chain]).catch(() => null);
+  const above = trustedAbove(home);
+  if (!above || !ours(file, kind) || !chain.every((dir) => ours(dir, 'isDirectory'))) return false;
+  const listing = await execText('/bin/ls', ['-lde', file, ...chain, ...above]).catch(() => null);
   return listing !== null && !engine.aclAllows(listing);
 }
 
@@ -134,7 +174,8 @@ function run(current, args, { onLine, timeout } = {}) {
   return new Promise((resolve) => {
     if (current.cancelled) return resolve({ cancelled: true, stdout: '', stderr: '' });
     if (!ytdlp) return resolve({ code: 1, stdout: '', stderr: NO_ENGINE });
-    const child = spawn(ytdlp, args, { windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+    const child = spawn(ytdlp, args, { windowsHide: true, detached: !isWindows, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+    track(child);
     current.child = child;
     let stdout = '';
     let stderr = '';
@@ -161,11 +202,27 @@ function run(current, args, { onLine, timeout } = {}) {
   });
 }
 
-// yt-dlp starts ffmpeg as a child, so on Windows kill the whole tree.
+// yt-dlp starts ffmpeg as a child, so kill the whole tree: on Windows with taskkill, elsewhere by signalling the
+// child's own process group (it is spawned detached, which makes it a group leader).
 const running = (child) => child && child.exitCode === null && child.signalCode === null;
 
+// Process groups Riplay started whose leader is still running. will-quit stops them all.
+const groups = new Set();
+const groupAlive = (pgid) => { try { process.kill(-pgid, 0); return true; } catch { return false; } };
+function track(child) {
+  if (isWindows || !child.pid) return;
+  groups.add(child.pid);
+  // While the group has a member its ID can't be reused, so stop any stragglers now and forget it.
+  child.once('close', () => {
+    if (groupAlive(child.pid)) { try { process.kill(-child.pid, 'SIGTERM'); } catch { /* gone */ } }
+    groups.delete(child.pid);
+  });
+}
+
 function kill(child) {
-  if (!isWindows) return child.kill('SIGTERM');
+  if (!isWindows) {
+    try { return process.kill(-child.pid, 'SIGTERM'); } catch { return child.kill('SIGTERM'); }
+  }
   execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, (err) => { if (err) child.kill(); });
 }
 
@@ -255,7 +312,8 @@ handle('cancel', () => {
 
 // The renderer can only open files this Conversion made, picked by index. Returns an error message or ''.
 const savedFile = (index) => saved[Number.isInteger(index) ? index : -1];
-const CANT_OPEN = 'Windows couldn\u2019t open that file. It may have been moved or deleted.';
+const SYSTEM = isWindows ? 'Windows' : 'Your Mac';
+const CANT_OPEN = `${SYSTEM} couldn\u2019t open that file. It may have been moved or deleted.`;
 handle('play', async (_e, index) => {
   const file = savedFile(index);
   if (!file || !fs.existsSync(file)) return CANT_OPEN;
@@ -268,7 +326,7 @@ handle('show-file', (_e, index) => {
   return '';
 });
 handle('open-folder', async () => {
-  const problem = 'Windows couldn\u2019t open the Riplay folder.';
+  const problem = `${SYSTEM} couldn\u2019t open the Riplay folder.`;
   try { fs.mkdirSync(outDir, { recursive: true }); } catch { return problem; }
   return (await shell.openPath(outDir)) && problem;
 });
@@ -276,7 +334,11 @@ handle('open-folder', async () => {
 handle('read-clipboard', async () => String(await clipboard.readText()).slice(0, 2000));
 handle('copy', (_e, text) => clipboard.writeText(String(text).slice(0, 10_000)));
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  if (await macInstallWait) {
+    app.relaunch(); // process.execPath now leads to the updated app
+    return app.exit(0);
+  }
   win = new BrowserWindow({
     width: 640,
     height: 720,
@@ -294,23 +356,40 @@ app.whenReady().then(() => {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
-  // shortcut: Windows only until the Mac updater lands (ticket 12).
-  if (isWindows && app.isPackaged && !process.env.RIPLAY_NO_UPDATE) selfUpdate().catch(logUpdate);
+  if ((isWindows || isMac) && app.isPackaged && !process.env.RIPLAY_NO_UPDATE) selfUpdate().catch(logUpdate);
 });
 
 // Kept small and local so Ben can ask for it when an update doesn't arrive.
-function logUpdate(e) {
+// On Mac it only writes there once selfUpdate has checked user data (an unsafe folder gets stderr instead), and
+// never through a symlink.
+let userDataChecked = !isMac;
+// Returns an open descriptor for update.log, or null. Never follows a symlink, never blocks on a FIFO, and refuses
+// anything but a regular file.
+function openLog() {
+  if (!userDataChecked) return null;
+  let fd = null;
   try {
     const file = path.join(app.getPath('userData'), 'update.log');
-    if (fs.existsSync(file) && fs.statSync(file).size > 100_000) fs.rmSync(file);
-    fs.appendFileSync(file, `${new Date().toISOString()} ${e?.stack || e}\n`);
+    if (fs.existsSync(file) && fs.lstatSync(file).size > 100_000) fs.rmSync(file);
+    const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = fs.constants;
+    fd = fs.openSync(file, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0o600);
+    if (fs.fstatSync(fd).isFile()) return fd;
   } catch { /* logging must never break the app */ }
+  if (fd !== null) fs.closeSync(fd);
+  return null;
+}
+function logUpdate(e) {
+  const line = `${new Date().toISOString()} ${e?.stack || e}\n`;
+  const fd = openLog();
+  if (fd === null) return console.error(line);
+  try { fs.writeSync(fd, line); } catch { /* logging must never break the app */ } finally { fs.closeSync(fd); }
 }
 
-// Silent self-update from GitHub Releases, installed when Riplay closes (ADRs 0004 and 0005).
-// Only a release signed with the Release key, first seen here 3+ days ago, whose downloaded installer matches the
-// signed hash. Riplay downloads and starts the installer itself, so nothing unsigned decides what runs.
-let verifiedInstaller = null;
+// Silent self-update from GitHub Releases, installed when Riplay closes (ADRs 0004, 0005 and 0006).
+// Only a release signed with the Release key, first seen here 3+ days ago, whose download matches the signed hash.
+// Riplay downloads and installs it itself, so nothing unsigned decides what runs.
+let verifiedInstaller = null; // Windows: the checked installer
+let stagedApp = null; // Mac: { app, cdhash, installed, installedId, dir } once the unpacked update has passed its checks
 
 // Streams a download with a size cap and a timeout, into memory or (with `file`) to disk.
 async function download(url, { max, timeoutMs, file }) {
@@ -331,30 +410,85 @@ async function download(url, { max, timeoutMs, file }) {
 }
 
 async function selfUpdate() {
+  const platform = isWindows ? 'win' : 'mac';
+  const { manifest } = trust.PLATFORMS[platform];
+  let dir = path.join(app.getPath('userData'), 'update');
+  // Mac: an update that can't be installed isn't worth downloading. Nothing is deleted until the update folder
+  // and every folder above it pass oursAll. Each attempt gets its own folder inside it, and an earlier attempt's
+  // folder stays until its install helper has finished.
+  const installed = isMac ? path.resolve(process.execPath, '..', '..', '..') : null;
+  let installedId = null;
+  if (isMac) {
+    if (!(await oursAll(app.getPath('userData'), 'isDirectory'))) return console.error(`Refusing to update from ${app.getPath('userData')}`);
+    userDataChecked = true;
+    try { fs.mkdirSync(dir, { mode: 0o700 }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    if (!(await oursAll(dir, 'isDirectory'))) throw new Error(`Refusing to stage updates in ${dir}`);
+    macUpdate.removeFinished(dir);
+    const problem = macUpdate.cantReplace(installed, dir);
+    if (problem) throw new Error(problem);
+    installedId = macUpdate.appId(installed); // the swap only replaces this exact folder
+  }
   const get = (url) => download(url, { max: 1_000_000, timeoutMs: 30_000 }); // metadata is a few KB
-  const release = JSON.parse(await get('https://api.github.com/repos/bentownsend0/riplay/releases/latest'));
+  const feed = rehearsal?.feed || 'https://api.github.com/repos/bentownsend0/riplay/releases/latest';
+  const release = JSON.parse(await get(feed));
   const asset = (name) => release.assets?.find((a) => a.name === name)?.browser_download_url;
-  if (!asset('latest.yml') || !asset('latest.yml.sig')) return;
-  const [yml, sig] = await Promise.all([get(asset('latest.yml')), get(asset('latest.yml.sig'))]);
+  if (!asset(manifest) || !asset(`${manifest}.sig`)) return;
+  const [yml, sig] = await Promise.all([get(asset(manifest)), get(asset(`${manifest}.sig`))]);
   const seenFile = path.join(app.getPath('userData'), 'update-seen.json');
   let seen = null;
-  try { seen = JSON.parse(fs.readFileSync(seenFile, 'utf8')); } catch { /* first check */ }
-  const picked = trust.pickUpdate({ yml, sig, current: app.getVersion(), seen });
+  // Mac: a first-seen record anyone else could have changed starts the wait again.
+  try { if (!isMac || (await oursAll(seenFile, 'isFile'))) seen = JSON.parse(fs.readFileSync(seenFile, 'utf8')); } catch { /* first check */ }
+  const picked = trust.pickUpdate({
+    yml, sig, current: app.getVersion(), seen, platform, publicKey: rehearsal?.publicKey, waitMs: rehearsal?.waitMs,
+  });
   if (picked.seen !== seen) {
-    fs.writeFileSync(`${seenFile}.tmp`, JSON.stringify(picked.seen));
+    fs.rmSync(`${seenFile}.tmp`, { force: true });
+    fs.writeFileSync(`${seenFile}.tmp`, JSON.stringify(picked.seen), { flag: 'wx', mode: 0o600 });
     fs.renameSync(`${seenFile}.tmp`, seenFile); // atomic, so a crash can't leave a half-written record
   }
   const update = picked.update;
   if (!update || !asset(update.path)) return;
-  const dir = path.join(app.getPath('userData'), 'update');
-  fs.rmSync(dir, { recursive: true, force: true });
-  fs.mkdirSync(dir);
+  if (isWindows) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir);
+  } else {
+    dir = fs.mkdtempSync(path.join(dir, 'attempt-')); // created 0700, never an existing path
+  }
   const file = await download(asset(update.path), { max: 500_000_000, timeoutMs: 30 * 60_000, file: path.join(dir, update.path) });
-  if ((await trust.fileSha512(file)) === update.sha512) verifiedInstaller = file;
-  else logUpdate(`Downloaded ${update.path} does not match the signed sha512`);
+  if ((await trust.fileSha512(file)) !== update.sha512) return logUpdate(`Downloaded ${update.path} does not match the signed sha512`);
+  if (isWindows) verifiedInstaller = file;
+  else stagedApp = { ...(await macUpdate.stage(file, dir, update.version)), installed, installedId, dir };
+  logUpdate(`Riplay ${update.version} is ready and installs when Riplay closes`);
 }
 
-// Runs once. With a verified installer, start it (silent, per-user, no elevation) and quit so it can replace Riplay.
+// Mac: at quit (close button or Cmd+Q), a detached helper waits for Riplay to exit, re-checks the staged app and
+// swaps it in. It logs to update.log if anything fails.
+let installStarted = false;
+function startMacInstall() {
+  if (installStarted || !stagedApp) return;
+  installStarted = true;
+  try {
+    const { app: staged, cdhash, installed, installedId, dir } = stagedApp;
+    // The swap helper comes from the staged app, which the helper re-checks before running it, not from the
+    // installed app's folder.
+    const swap = path.join(staged, 'Contents', 'Resources', 'helper', 'riplay-swap');
+    const mark = path.join(dir, macUpdate.INSTALLING);
+    // Marked before the helper starts (and not started if the mark can't be written), while Riplay still holds the
+    // single-instance lock. A new launch neither deletes a marked folder nor opens a window until the mark is gone.
+    fs.writeFileSync(mark, '', { flag: 'wx', mode: 0o600 });
+    const log = openLog();
+    const child = spawn('/bin/sh', macUpdate.installArgs({ pid: process.pid, staged, installed, id: installedId, cdhash, swap, dir }), { detached: true, stdio: ['ignore', 'ignore', log ?? 'ignore'] });
+    child.once('error', (e) => { fs.rmSync(mark, { force: true }); logUpdate(e); });
+    child.unref();
+    if (log !== null) fs.closeSync(log);
+  } catch (e) {
+    logUpdate(e);
+  }
+}
+app.on('before-quit', () => { if (isMac) startMacInstall(); });
+
+// Runs once. Windows, with a verified installer: start it (silent, per-user, no elevation) and quit so it can
+// replace Riplay. Mac: app.quit() fires before-quit, which starts the install.
 let quitting = false;
 function quit() {
   if (quitting) return;
@@ -364,6 +498,12 @@ function quit() {
   child.once('spawn', () => { child.unref(); app.quit(); });
   child.once('error', (e) => { logUpdate(e); app.quit(); }); // retried after the next launch's check
 }
+
+// Cmd+Q skips window-all-closed, so stop yt-dlp and ffmpeg here too.
+app.on('will-quit', () => {
+  for (const child of [job?.child, updater].filter(running)) kill(child);
+  for (const pgid of groups) { try { process.kill(-pgid, 'SIGTERM'); } catch { /* already gone */ } }
+});
 
 // Closing mid-Conversion: stop yt-dlp and ffmpeg first, so nothing is left running or holding the Engine files.
 app.on('window-all-closed', () => {
