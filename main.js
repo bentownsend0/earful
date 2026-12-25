@@ -6,6 +6,7 @@ const path = require('node:path');
 const { fileURLToPath } = require('node:url');
 const { StringDecoder } = require('node:string_decoder');
 const engine = require('./src/engine');
+const recent = require('./src/recent');
 const trust = require('./src/trust');
 const macUpdate = require('./src/macupdate');
 
@@ -23,7 +24,10 @@ const bundled = (name) => {
 let ytdlp = bundled('yt-dlp') || (app.isPackaged ? null : 'yt-dlp');
 const ffmpeg = bundled('ffmpeg');
 const deno = bundled('deno');
-const outDir = process.env.RIPLAY_OUT_DIR || path.join(app.getPath('music'), 'Riplay');
+const outDir = path.resolve(process.env.RIPLAY_OUT_DIR || path.join(app.getPath('music'), 'Riplay'));
+// Tests use their own user data, so they never touch the real Recent songs or settings. Only with updates off:
+// updates are staged in user data, so they must stay in the protected, per-user folder.
+if (process.env.RIPLAY_USER_DATA && process.env.RIPLAY_NO_UPDATE) app.setPath('userData', process.env.RIPLAY_USER_DATA);
 
 let win;
 let job = null; // the conversion or lookup in progress: { cancelled, child }
@@ -283,6 +287,7 @@ handle('convert', async (event, { link, format, playlist, even }) => {
       const message = result.stderr === NO_ENGINE ? NO_ENGINE : engine.friendlyError(result.stderr);
       throw Object.assign(new Error(message), { details: result.stderr });
     }
+    await addRecent(saved).catch((err) => console.error(`Couldn't save Recent songs: ${err.message}`));
     return { names: saved.map((file) => path.basename(file)) };
   } catch (err) {
     // Electron drops custom properties, so carry details inside the message.
@@ -305,6 +310,87 @@ async function levelAll(current, event, workDir, files, format) {
   }
   return {};
 }
+
+// ---- Recent songs ----
+// recent.json in user data holds paths and times only. The page asks by index for a song from the list
+// it was last given, the same as for `saved`.
+let recentShown = [];
+const recentFile = () => path.join(app.getPath('userData'), 'recent.json');
+
+// Only songs in Riplay's own formats are handed to the shell, so a changed list or a swapped file can't
+// make Riplay run a program.
+const isSong = (file) => engine.FORMATS.includes(path.extname(file).slice(1).toLowerCase());
+
+// The song's real path if `file` is a song saved straight into the Riplay folder, otherwise null, so a
+// changed recent.json or a swapped file can't make Riplay open anything else. Paths elsewhere are refused
+// before touching the disk, and so are links (Riplay never saves one). Asynchronous, so a Music folder on a
+// network share that's gone offline can't freeze the window.
+async function inRiplayFolder(file) {
+  if (path.dirname(file) !== outDir || !isSong(file)) return null;
+  try {
+    if (!(await fs.promises.lstat(file)).isFile()) return null;
+    const real = await fs.promises.realpath(file);
+    if (!isSong(real) || path.dirname(real) !== (await fs.promises.realpath(outDir))) return null;
+    return (await fs.promises.stat(real)).isFile() ? real : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The files from `files` that are still songs in the Riplay folder, checked together. */
+async function stillThere(files) {
+  const checked = await Promise.all(files.map(inRiplayFolder));
+  return new Set(files.filter((_file, i) => checked[i]));
+}
+
+// The real path to hand to the shell, for the done screen and Recent songs. On a Mac, only if nobody else
+// can change the Riplay folder, so the song can't be swapped for something else before the shell opens it.
+async function songToOpen(file) {
+  const real = file && (await inRiplayFolder(file));
+  if (!real || (isMac && !(await oursAll(path.dirname(real), 'isDirectory')))) return null;
+  return real;
+}
+
+// Unreadable, damaged or (on a Mac) changeable by someone else: no list, and the next save starts a new one.
+async function readRecent() {
+  const file = recentFile();
+  try {
+    if (isMac && !((await oursAll(app.getPath('userData'), 'isDirectory')) && (await oursAll(file, 'isFile')))) return [];
+    return recent.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return [];
+  }
+}
+
+async function addRecent(files) {
+  const old = await readRecent();
+  const keep = await stillThere([...files, ...old.map((item) => item.file)]);
+  const list = recent.add(old, files, Date.now(), (file) => keep.has(file));
+  if (isMac && !(await oursAll(app.getPath('userData'), 'isDirectory'))) return;
+  const file = recentFile();
+  fs.rmSync(`${file}.tmp`, { force: true });
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(list), { flag: 'wx', mode: 0o600 });
+  fs.renameSync(`${file}.tmp`, file); // atomic, so a crash can't leave a half-written list
+}
+
+handle('recent', async () => {
+  const list = await readRecent();
+  const keep = await stillThere(list.map((item) => item.file));
+  recentShown = recent.shown(list, (file) => keep.has(file));
+  return recentShown.map((file) => path.basename(file));
+});
+const recentSong = (index) => songToOpen(recentShown[Number.isInteger(index) ? index : -1]);
+handle('play-recent', async (_e, index) => {
+  const file = await recentSong(index);
+  if (!file) return CANT_OPEN;
+  return (await shell.openPath(file)) && CANT_OPEN;
+});
+handle('show-recent', async (_e, index) => {
+  const file = await recentSong(index);
+  if (!file) return CANT_OPEN;
+  shell.showItemInFolder(file);
+  return '';
+});
 
 // Copy with no-replace rather than rename: rename overwrites on Windows and fails across drives.
 // If a file with that name appears in the meantime, try the next free name.
@@ -333,13 +419,13 @@ const savedFile = (index) => saved[Number.isInteger(index) ? index : -1];
 const SYSTEM = isWindows ? 'Windows' : 'Your Mac';
 const CANT_OPEN = `${SYSTEM} couldn\u2019t open that file. It may have been moved or deleted.`;
 handle('play', async (_e, index) => {
-  const file = savedFile(index);
-  if (!file || !fs.existsSync(file)) return CANT_OPEN;
+  const file = await songToOpen(savedFile(index));
+  if (!file) return CANT_OPEN;
   return (await shell.openPath(file)) && CANT_OPEN;
 });
-handle('show-file', (_e, index) => {
-  const file = savedFile(index);
-  if (!file || !fs.existsSync(file)) return CANT_OPEN;
+handle('show-file', async (_e, index) => {
+  const file = await songToOpen(savedFile(index));
+  if (!file) return CANT_OPEN;
   shell.showItemInFolder(file);
   return '';
 });

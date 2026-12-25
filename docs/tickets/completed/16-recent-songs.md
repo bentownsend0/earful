@@ -1,0 +1,14 @@
+# 16. Recent songs
+
+- The main screen lists the last 10 songs Riplay saved, newest first. Each row shows the song's name with **Play** and **Show in folder**, the same as on the done screen.
+- Store the list in `recent.json` in user data: file paths and the time saved, nothing else. On Mac, read it only if it passes `oursAll`, and write it the same way as `update-seen.json` (temp file, `wx` and `0600`, then rename).
+- Leave out songs whose file no longer exists. If the list is unreadable, show no list and start a new one. Don't show an error.
+- Only open paths inside the Riplay folder, so a changed `recent.json` can't make Riplay open other files.
+- Hide the list when it's empty, so a first launch looks the same as today.
+- Unit tests cover adding, the 10-song limit, missing files and a damaged file. The e2e test converts a song, relaunches, and plays it from the list.
+
+Done when a song converted yesterday can be played from Riplay's main screen without opening any folders.
+
+## Outcome
+
+`src/recent.js` holds the list logic (parse, add, shown) and is unit-tested for adding, the 10-song limit, missing files and a damaged file. `main.js` reads `recent.json` only after `oursAll` passes for user data and the file on a Mac, and writes it like `update-seen.json`. An entry is only looked at if its folder is the Riplay folder, so an old network path never touches the disk. Riplay then refuses links and anything but its own audio formats, checks the real path is a file saved straight into the real Riplay folder, and hands that real path to the shell. The done screen's Play and Show in folder use the same check, so a swapped file or folder can't make Riplay run or open anything else. The checks are asynchronous, so a Music folder on a network share that's gone offline can't freeze the window. Windows has no folder-ownership check like `oursAll`, so a Music folder moved to a share other accounts can change is trusted as far as opening audio files. On a Mac, Play and Show in folder also need `oursAll` to pass for the Riplay folder. A playlist goes in last song first, so a 12-song playlist keeps its last 10. The page asks for songs by index into the list it was last given. Tests run with `RIPLAY_USER_DATA` set to their own folder in the home folder, so they never change the real list or settings. It only applies with `RIPLAY_NO_UPDATE` set, because updates are staged in user data. The e2e test converts a song, relaunches, finds it listed, checks through a linked output folder that Play and Show in folder hand the shell the song's real path, checks that an out-of-range index is refused, and checks that a song moved out of the Riplay folder drops off the list. With 10 songs the main screen scrolls below the Convert button. The steps for a new Conversion stay above the fold.
