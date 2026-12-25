@@ -130,3 +130,45 @@ test('convertArgs adds Cover art except for WAV, and names files from the tidied
   assert.match(mp3[mp3.indexOf('--output') + 1], /%\(named\)\.150B/);
   assert.ok(mp3.indexOf('--replace-in-metadata') < mp3.indexOf('--parse-metadata'));
 });
+
+test('levelArgs keeps Cover art and tags, and names an encoder so copied streams get levelled', () => {
+  const args = e.levelArgs('in.m4a', 'in.m4a.part', 'm4a');
+  assert.deepEqual(args.slice(-1), ['in.m4a.part']);
+  assert.equal(args[args.indexOf('-i') + 1], 'in.m4a');
+  assert.ok(args.includes('-map_metadata') && args.join(' ').includes('-map 0 '));
+  assert.match(args[args.indexOf('-af') + 1], /^loudnorm=I=-14/);
+  assert.equal(args[args.indexOf('-ar') + 1], '44100');
+  assert.equal(args[args.lastIndexOf('-c:a') + 1], 'aac');
+  assert.equal(args[args.indexOf('-f') + 1], 'mp4');
+  for (const format of e.FORMATS) assert.ok(e.levelArgs('a', 'b', format).includes('-c:a'), format);
+  assert.throws(() => e.levelArgs('a', 'b', 'exe'), /Unknown format/);
+});
+
+// Needs the Engine (npm run fetch-engine), so CI's unit-test step skips it; the e2e tests run it too.
+const ffmpeg = require('node:path').join(__dirname, '..', 'engine', process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
+test('levelling brings a quiet song and a loud song to within 1 LU', { skip: !require('node:fs').existsSync(ffmpeg) && 'no Engine' }, () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { execFileSync, spawnSync } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'riplay-level-'));
+  const measure = (file) => {
+    const r = spawnSync(ffmpeg, ['-nostats', '-i', file, '-af', 'ebur128', '-f', 'null', '-'], { encoding: 'utf8' });
+    return Number([...r.stderr.matchAll(/I:\s+(-?[\d.]+) LUFS/g)].pop()[1]);
+  };
+  try {
+    const levels = [];
+    for (const [name, volume] of [['quiet', 0.02], ['loud', 0.9]]) {
+      const file = path.join(dir, `${name}.mp3`);
+      execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', `sine=frequency=440:duration=8,volume=${volume}`, '-c:a', 'libmp3lame', file]);
+      execFileSync(ffmpeg, ['-v', 'error', ...e.levelArgs(file, `${file}.part`, 'mp3')]);
+      levels.push([measure(file), measure(`${file}.part`)]);
+    }
+    const [[quietBefore, quiet], [loudBefore, loud]] = levels;
+    assert.ok(loudBefore - quietBefore > 20, `test clips should start far apart: ${quietBefore} vs ${loudBefore}`);
+    assert.ok(Math.abs(quiet - loud) <= 1, `${quiet} vs ${loud}`);
+    assert.ok(Math.abs(quiet + 14) <= 1, `${quiet}`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

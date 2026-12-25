@@ -23,7 +23,18 @@ test.beforeEach(async () => {
   await app.evaluate(({ clipboard }) => clipboard.writeText(''));
 });
 
-test.afterEach(async () => { await app?.close(); });
+// Even volume is remembered in the app's storage, so put it back for the next test.
+test.afterEach(async () => {
+  await page?.evaluate(() => localStorage.removeItem('even')).catch(() => {});
+  await app?.close();
+});
+
+/** Integrated loudness in LUFS, measured with the Engine's ffmpeg. */
+function loudness(file) {
+  const ffmpeg = path.join(path.dirname(ffprobe), process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
+  const out = require('node:child_process').spawnSync(ffmpeg, ['-nostats', '-i', file, '-map', '0:a', '-af', 'ebur128', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+  return Number([...out.matchAll(/I:\s+(-?[\d.]+) LUFS/g)].pop()[1]);
+}
 
 const ffprobe = path.join(__dirname, '..', 'engine', process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe');
 /** The width and height of a file's embedded Cover art, or null if it has none. */
@@ -77,6 +88,25 @@ test('other formats change the button and the file', async () => {
   await expect(page.locator('#done')).toBeVisible({ timeout: 150_000 });
   expect(fs.readdirSync(outDir).some((f) => f.endsWith('.flac'))).toBe(true);
   expect(coverArt(path.join(outDir, fs.readdirSync(outDir).find((f) => f.endsWith('.flac'))))).not.toBeNull();
+});
+
+test('Even volume levels the song, keeps its Cover art, and is remembered', async () => {
+  await expect(page.locator('#even')).not.toBeChecked();
+  await page.check('#even');
+  await shot('5-even-volume');
+  await convert(SOUNDCLOUD);
+  await expect(page.locator('#work-status')).toContainText('Making the volume even', { timeout: 120_000 });
+  await expect(page.locator('#done')).toBeVisible({ timeout: 120_000 });
+  const file = path.join(outDir, 'Forss - Flickermood.mp3');
+  expect(Math.abs(loudness(file) + 14)).toBeLessThanOrEqual(1);
+  expect(coverArt(file)).not.toBeNull();
+  // Relaunch: the box stays ticked.
+  await app.close();
+  app = process.env.RIPLAY_EXE
+    ? await _electron.launch({ executablePath: process.env.RIPLAY_EXE, env: { ...process.env, RIPLAY_OUT_DIR: outDir, RIPLAY_NO_UPDATE: '1' } })
+    : await _electron.launch({ args: ['.'], env: { ...process.env, RIPLAY_OUT_DIR: outDir, RIPLAY_NO_UPDATE: '1' } });
+  page = await app.firstWindow();
+  await expect(page.locator('#even')).toBeChecked();
 });
 
 test('fills the link from the clipboard', async () => {

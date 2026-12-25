@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const FORMAT_NAMES = { mp3: 'MP3', m4a: 'M4A', wav: 'WAV', flac: 'FLAC' };
 
-const state = { link: '', format: 'mp3', playlist: false, count: 1, title: null, names: [], details: '' };
+const state = { link: '', format: 'mp3', even: false, playlist: false, count: 1, title: null, names: [], details: '' };
 
 function show(screen) {
   for (const id of ['ready', 'working', 'done', 'error']) $(id).hidden = id !== screen;
@@ -33,6 +33,10 @@ const looksLikeLink = (text) => /^https?:\/\/\S+$/i.test(text.trim());
 // ---- Ready screen ----
 
 const format = () => document.querySelector('input[name="format"]:checked').value;
+
+// Even volume is off until he ticks it, then stays as he left it.
+$('even').checked = localStorage.getItem('even') === 'on';
+$('even').addEventListener('change', () => localStorage.setItem('even', $('even').checked ? 'on' : 'off'));
 
 document.querySelectorAll('input[name="format"]').forEach((radio) =>
   radio.addEventListener('change', () => { $('convert').textContent = `Convert to ${FORMAT_NAMES[format()]}`; }));
@@ -79,6 +83,7 @@ $('form').addEventListener('submit', async (event) => {
   setLinkError('');
   state.link = link;
   state.format = format();
+  state.even = $('even').checked;
   await start();
 });
 
@@ -141,6 +146,10 @@ window.riplay.onProgress((update) => {
   // Downloading fills the first 85% of each song, turning it into the Format the rest.
   const songShare = update.type === 'downloading' ? (update.fraction ?? 0) * 0.85 : update.done ? 1 : 0.9;
   const value = playlist ? (index - 1 + songShare) / update.count : songShare;
+  if (update.type === 'levelling') {
+    const which = update.count > 1 ? `Song ${update.index} of ${update.count}: ` : '';
+    return setProgress(null, `${which}Making the volume even`);
+  }
   if (update.type === 'downloading') {
     // Unknown size: keep the needle sweeping rather than show an empty dial.
     if (update.fraction == null) return setProgress(null, `${prefix}Downloading`);
@@ -155,7 +164,7 @@ async function convert() {
   $('work-title').textContent = state.title || (state.playlist ? 'Your playlist' : 'Your song');
   setProgress(0, 'Starting');
   try {
-    const result = await window.riplay.convert({ link: state.link, format: state.format, playlist: state.playlist });
+    const result = await window.riplay.convert({ link: state.link, format: state.format, playlist: state.playlist, even: state.even });
     if (result.cancelled) return backToReady();
     state.names = result.names;
     finish();
