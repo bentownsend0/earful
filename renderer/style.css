@@ -159,8 +159,9 @@ h1:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; border
 
 /* ---- Formats ---- */
 
-.formats { margin: 1.75rem 0 2rem; padding: 0; border: 0; }
+.formats { margin: 1.75rem 0 1rem; padding: 0; border: 0; }
 .formats legend { padding: 0; margin-bottom: 0.625rem; font-weight: 700; }
+.choice.even { margin-bottom: 2rem; }
 
 .choice {
   display: flex;

@@ -85,6 +85,23 @@ function singleSong(link) {
   return youtube && /^[\w-]{11}$/.test(id || '') ? `https://www.youtube.com/watch?v=${id}` : null;
 }
 
+// Even volume: after yt-dlp finishes, Riplay runs ffmpeg's single-pass loudnorm on each song, to
+// -14 LUFS with peaks under -1 dB. Not inside yt-dlp, because yt-dlp skips its own conversion when
+// the site's stream is already in the chosen Format. 44.1 kHz, because loudnorm otherwise outputs
+// 192 kHz. Cover art and tags are copied across.
+const LOUDNORM = 'loudnorm=I=-14:TP=-1:LRA=11';
+const ENCODERS = {
+  mp3: ['-c:a', 'libmp3lame', '-q:a', '0', '-id3v2_version', '3', '-f', 'mp3'],
+  m4a: ['-c:a', 'aac', '-b:a', '256k', '-f', 'mp4'],
+  wav: ['-c:a', 'pcm_s16le', '-f', 'wav'],
+  flac: ['-c:a', 'flac', '-f', 'flac'],
+};
+function levelArgs(input, output, format) {
+  if (!FORMATS.includes(format)) throw new Error(`Unknown format: ${format}`);
+  return ['-hide_banner', '-nostdin', '-y', '-i', input, '-map', '0', '-map_metadata', '0', '-c', 'copy',
+    '-af', LOUDNORM, '-ar', '44100', ...ENCODERS[format], output];
+}
+
 function convertArgs({ url, format, playlist, count, workDir, tempDir, ffmpeg, deno }) {
   if (!FORMATS.includes(format)) throw new Error(`Unknown format: ${format}`);
   return [
@@ -170,4 +187,4 @@ function versionNewer(a, b) {
 // "group:everyone deny delete" on home folders) are fine.
 const aclAllows = (listing) => /^\s*\d+: .*\sallow\s/m.test(listing);
 
-module.exports = { FORMATS, BASE, tidyTitle, versionNewer, aclAllows, freeName, savedName, checkLink, probeArgs, readProbe, convertArgs, parseLine, friendlyError };
+module.exports = { FORMATS, BASE, tidyTitle, levelArgs, versionNewer, aclAllows, freeName, savedName, checkLink, probeArgs, readProbe, convertArgs, parseLine, friendlyError };

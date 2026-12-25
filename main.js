@@ -170,11 +170,11 @@ function startJob() {
 // Wait for the Engine update, but stop waiting the moment he presses Cancel.
 const ready = (current) => Promise.race([engineReady, current.stopped]);
 
-function run(current, args, { onLine, timeout } = {}) {
+function run(current, args, { onLine, timeout, program = ytdlp } = {}) {
   return new Promise((resolve) => {
     if (current.cancelled) return resolve({ cancelled: true, stdout: '', stderr: '' });
-    if (!ytdlp) return resolve({ code: 1, stdout: '', stderr: NO_ENGINE });
-    const child = spawn(ytdlp, args, { windowsHide: true, detached: !isWindows, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+    if (!program) return resolve({ code: 1, stdout: '', stderr: NO_ENGINE });
+    const child = spawn(program, args, { windowsHide: true, detached: !isWindows, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
     track(child);
     current.child = child;
     let stdout = '';
@@ -249,7 +249,7 @@ handle('probe', async (_e, link) => {
   return probed;
 });
 
-handle('convert', async (event, { link, format, playlist }) => {
+handle('convert', async (event, { link, format, playlist, even }) => {
   const url = engine.checkLink(link);
   const current = startJob();
   const known = probed?.url === url ? probed : null;
@@ -274,6 +274,10 @@ handle('convert', async (event, { link, format, playlist }) => {
     // and move them into the Riplay folder without replacing anything already there.
     const finished = fs.existsSync(workDir) ? fs.readdirSync(workDir, { withFileTypes: true }) : [];
     const files = finished.filter((f) => f.isFile() && f.name.toLowerCase().endsWith(`.${format}`)).map((f) => f.name).sort();
+    if (even === true) {
+      const levelled = await levelAll(current, event, workDir, files, format);
+      if (levelled.cancelled) return { cancelled: true };
+    }
     for (const name of files) saved.push(moveFile(path.join(workDir, name), engine.savedName(name)));
     if (saved.length === 0) {
       const message = result.stderr === NO_ENGINE ? NO_ENGINE : engine.friendlyError(result.stderr);
@@ -287,6 +291,20 @@ handle('convert', async (event, { link, format, playlist }) => {
     fs.rm(scratch, { recursive: true, force: true }, () => {});
   }
 });
+
+// Even volume: level each finished song in place. A song ffmpeg can't level is kept as it was.
+async function levelAll(current, event, workDir, files, format) {
+  for (const [i, name] of files.entries()) {
+    event.sender.send('progress', { type: 'levelling', index: i + 1, count: files.length });
+    const file = path.join(workDir, name);
+    const part = `${file}.part`;
+    const result = await run(current, engine.levelArgs(file, part, format), { program: ffmpeg || (app.isPackaged ? null : 'ffmpeg') });
+    if (result.cancelled) return { cancelled: true };
+    if (result.code === 0) fs.renameSync(part, file);
+    else console.error(`Couldn't level ${name}: ${result.stderr.slice(-500)}`);
+  }
+  return {};
+}
 
 // Copy with no-replace rather than rename: rename overwrites on Windows and fails across drives.
 // If a file with that name appears in the meantime, try the next free name.
