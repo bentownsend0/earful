@@ -1,5 +1,6 @@
 // Drives the real app. Set RIPLAY_EXE to test an installed build; otherwise runs from source.
 const { test, expect, _electron } = require('@playwright/test');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -23,6 +24,14 @@ test.beforeEach(async () => {
 });
 
 test.afterEach(async () => { await app?.close(); });
+
+const ffprobe = path.join(__dirname, '..', 'engine', process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe');
+/** The width and height of a file's embedded Cover art, or null if it has none. */
+function coverArt(file) {
+  const out = execFileSync(ffprobe, ['-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=width,height:stream_disposition=attached_pic', '-of', 'json', file], { encoding: 'utf8' });
+  const pic = JSON.parse(out).streams.find((s) => s.disposition?.attached_pic === 1);
+  return pic ? { width: pic.width, height: pic.height } : null;
+}
 
 const shot = (name) => page.screenshot({ path: path.join(shots, `${name}.png`) });
 
@@ -50,9 +59,10 @@ test('converts a SoundCloud song to MP3', async () => {
   await shot('3-working');
   await expect(page.locator('#done')).toBeVisible({ timeout: 120_000 });
   await shot('4-done');
-  const files = fs.readdirSync(outDir);
-  expect(files.some((f) => f.endsWith('.mp3'))).toBe(true);
-  await expect(page.locator('#done-name')).toHaveText(files.find((f) => f.endsWith('.mp3')));
+  // SoundCloud gives the artist, so the name is "Artist - Title", and the song has Cover art.
+  expect(fs.readdirSync(outDir)).toEqual(['Forss - Flickermood.mp3']);
+  await expect(page.locator('#done-name')).toHaveText('Forss - Flickermood.mp3');
+  expect(coverArt(path.join(outDir, 'Forss - Flickermood.mp3'))).not.toBeNull();
   // The page can only ask for files this Conversion saved.
   expect(await page.evaluate(() => window.riplay.play(5))).toMatch(/couldn’t open/);
 });
@@ -66,6 +76,7 @@ test('other formats change the button and the file', async () => {
   await page.click('#convert');
   await expect(page.locator('#done')).toBeVisible({ timeout: 150_000 });
   expect(fs.readdirSync(outDir).some((f) => f.endsWith('.flac'))).toBe(true);
+  expect(coverArt(path.join(outDir, fs.readdirSync(outDir).find((f) => f.endsWith('.flac'))))).not.toBeNull();
 });
 
 test('fills the link from the clipboard', async () => {
@@ -121,4 +132,7 @@ test('converts a YouTube video', async () => {
     console.log('YouTube error shown:', await page.locator('#error-message').textContent());
   }
   await expect(page.locator('#done')).toBeVisible();
+  // YouTube thumbnails are wide; the Cover art is cropped to a square.
+  const art = coverArt(path.join(outDir, 'Me at the zoo.mp3'));
+  expect(art && art.width === art.height).toBe(true);
 });

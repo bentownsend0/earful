@@ -24,6 +24,36 @@ const runtimeArgs = (deno) => (deno ? ['--js-runtimes', `deno:${deno}`] : []);
 // Ignore any yt-dlp config or plugins on the PC, and talk UTF-8 whatever the Windows code page.
 const BASE = ['--ignore-config', '--no-plugin-dirs', '--encoding', 'utf-8'];
 
+// Bracketed clutter in video titles: "(Official Video)", "[HD]", "(Lyrics)" and so on. Only after
+// other text, so a title is never emptied. Written to work as both a JavaScript and a Python regex.
+const CLUTTER = String.raw`(?<=\S)\s*[(\[](?:official\s*)?(?:(?:music|lyrics?|hd|hq|4k)\s*)?(?:video|audio|visuali[sz]er|lyrics?)(?:\s*video)?[)\]]|(?<=\S)\s*[(\[](?:hd|hq|4k|1080p|720p|official)[)\]]`;
+// What's left at the end after removing clutter, like the " -" in "Song - (Official Video)".
+const TRAILING = String.raw`\s+[-|\u2013\u2014]\s*$`;
+
+/**
+ * yt-dlp options that tidy the title tag, and set `named`, the name the file is saved under:
+ * "Artist - Title" when the site gives an artist and the title doesn't already have " - " in it.
+ */
+const NAME_ARGS = [
+  '--replace-in-metadata', 'title', `(?i)${CLUTTER}`, '',
+  '--replace-in-metadata', 'title', TRAILING, '',
+  '--parse-metadata', '%(artist&{} - |)s%(title)s:(?P<named>.+)',
+  '--parse-metadata', 'title:(?P<named>.+ - .+)',
+];
+
+/** What NAME_ARGS does to a title, for tests. Python's re and JavaScript agree on these patterns. */
+function tidyTitle(title, artist) {
+  const tidy = title.replace(new RegExp(CLUTTER, 'gi'), '').replace(new RegExp(TRAILING), '');
+  return artist && !/.+ - .+/.test(tidy) ? `${artist} - ${tidy}` : tidy;
+}
+
+// The video's thumbnail becomes the song's Cover art, cropped to the middle square.
+// WAV can't hold a picture. A thumbnail that's already JPEG (SoundCloud's are square) isn't cropped.
+const coverArgs = (format) => (format === 'wav' ? [] : [
+  '--embed-thumbnail', '--convert-thumbnails', 'jpg',
+  '--ppa', 'ThumbnailsConvertor+ffmpeg_o:-vf "crop=min(iw\\,ih):min(iw\\,ih)"',
+]);
+
 function probeArgs(url, deno) {
   return [...BASE, '--flat-playlist', '--dump-single-json', '--no-warnings', ...runtimeArgs(deno), '--', url];
 }
@@ -60,12 +90,12 @@ function convertArgs({ url, format, playlist, count, workDir, tempDir, ffmpeg, d
   return [
     ...BASE,
     '--extract-audio', '--audio-format', format, '--audio-quality', '0',
-    '--embed-metadata',
+    '--embed-metadata', ...NAME_ARGS, ...coverArgs(format),
     '--no-mtime', // file date = today, so new files sort to the top in Explorer
     // Each Conversion gets its own empty folder; main moves the results into the Riplay folder.
     '--paths', `home:${workDir}`, '--paths', `temp:${tempDir}`,
     // The number keeps same-titled songs apart and in playlist order; main strips it (see savedName).
-    '--output', '%(autonumber)05d %(title).150B.%(ext)s',
+    '--output', '%(autonumber)05d %(named).150B.%(ext)s',
     playlist ? '--yes-playlist' : '--no-playlist',
     // Never download more songs than he agreed to, even if a collection has nested ones.
     '--max-downloads', String(playlist ? count : 1),
@@ -140,4 +170,4 @@ function versionNewer(a, b) {
 // "group:everyone deny delete" on home folders) are fine.
 const aclAllows = (listing) => /^\s*\d+: .*\sallow\s/m.test(listing);
 
-module.exports = { FORMATS, BASE, versionNewer, aclAllows, freeName, savedName, checkLink, probeArgs, readProbe, convertArgs, parseLine, friendlyError };
+module.exports = { FORMATS, BASE, tidyTitle, versionNewer, aclAllows, freeName, savedName, checkLink, probeArgs, readProbe, convertArgs, parseLine, friendlyError };

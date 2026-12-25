@@ -92,3 +92,41 @@ test('aclAllows only flags ACL entries that grant access', () => {
   assert.equal(e.aclAllows('drwx------  4 ben  staff  128 Dec 25 00:34 /x/engine\n'), false);
   assert.equal(e.aclAllows(home + ' 1: user:eve allow add_file,delete_child\n'), true);
 });
+
+test('tidyTitle removes clutter and keeps what tells songs apart', () => {
+  const cases = [
+    ['Artist - Song (Official Video) [HD]', null, 'Artist - Song'],
+    ['Artist - Song (Official Music Video)', null, 'Artist - Song'],
+    ['Song (official audio)', null, 'Song'],
+    ['Song [Lyrics]', null, 'Song'],
+    ['Song (Lyric Video)', null, 'Song'],
+    ['Song (Official Lyric Video)', null, 'Song'],
+    ['Song (Visualiser)', null, 'Song'],
+    ['Song (HQ)', null, 'Song'],
+    ['Song [4K]', null, 'Song'],
+    ['Song - (Official Video)', null, 'Song'],
+    ['Artist - Song (Live)', null, 'Artist - Song (Live)'],
+    ['Song (Remastered 2011)', null, 'Song (Remastered 2011)'],
+    ['Song (feat. Someone)', null, 'Song (feat. Someone)'],
+    ['Song (Acoustic)', null, 'Song (Acoustic)'],
+    ['Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)', null, 'Rick Astley - Never Gonna Give You Up (4K Remaster)'],
+    ['(Official Video)', null, '(Official Video)'],
+    ['Video Killed the Radio Star', null, 'Video Killed the Radio Star'],
+    ['Flickermood', 'Forss', 'Forss - Flickermood'],
+    ['Forss - Flickermood', 'Forss', 'Forss - Flickermood'],
+    ['Song (Official Video)', 'Artist', 'Artist - Song'],
+  ];
+  for (const [title, artist, want] of cases) assert.equal(e.tidyTitle(title, artist), want, title);
+});
+
+test('convertArgs adds Cover art except for WAV, and names files from the tidied title', () => {
+  const args = (format) => e.convertArgs({ url: 'u', format, playlist: false, workDir: 'W', tempDir: 'T' });
+  for (const format of ['mp3', 'm4a', 'flac']) {
+    assert.ok(args(format).includes('--embed-thumbnail'), format);
+    assert.equal(args(format)[args(format).indexOf('--convert-thumbnails') + 1], 'jpg');
+  }
+  assert.ok(!args('wav').includes('--embed-thumbnail') && !args('wav').includes('--convert-thumbnails'));
+  const mp3 = args('mp3');
+  assert.match(mp3[mp3.indexOf('--output') + 1], /%\(named\)\.150B/);
+  assert.ok(mp3.indexOf('--replace-in-metadata') < mp3.indexOf('--parse-metadata'));
+});
