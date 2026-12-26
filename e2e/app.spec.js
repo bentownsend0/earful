@@ -9,6 +9,7 @@ const shots = path.join(__dirname, '..', 'test-results', 'screens');
 const SOUNDCLOUD = 'https://soundcloud.com/forss/flickermood';
 const SOUNDCLOUD_SET = 'https://soundcloud.com/forss/sets/soulhack';
 const YOUTUBE = 'https://www.youtube.com/watch?v=jNQXAC9IVRw'; // "Me at the zoo", 19 seconds
+const ALBUM = 'https://www.youtube.com/watch?v=a56ijJDWy8k'; // a royalty-free full album, 30 minutes, 9 Chapters
 
 let app, page, outDir;
 // Its own user data for the whole run, inside the home folder because the Mac build only trusts user data there.
@@ -46,6 +47,12 @@ function loudness(file) {
 
 const ffprobe = path.join(__dirname, '..', 'engine', process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe');
 /** The width and height of a file's embedded Cover art, or null if it has none. */
+/** The file's tags, as ffprobe reads them, with lower-case keys. */
+function tags(file) {
+  const out = execFileSync(ffprobe, ['-v', 'error', '-show_entries', 'format_tags', '-of', 'json', file], { encoding: 'utf8' });
+  return Object.fromEntries(Object.entries(JSON.parse(out).format.tags || {}).map(([k, v]) => [k.toLowerCase(), v]));
+}
+
 function coverArt(file) {
   const out = execFileSync(ffprobe, ['-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=width,height:stream_disposition=attached_pic', '-of', 'json', file], { encoding: 'utf8' });
   const pic = JSON.parse(out).streams.find((s) => s.disposition?.attached_pic === 1);
@@ -212,4 +219,29 @@ test('converts a YouTube video', async () => {
   // YouTube thumbnails are wide; the Cover art is cropped to a square.
   const art = coverArt(path.join(outDir, 'Me at the zoo.mp3'));
   expect(art && art.width === art.height).toBe(true);
+});
+
+test('splits a full-album YouTube video into one song per Chapter', async () => {
+  test.skip(process.env.SKIP_YOUTUBE === '1', 'YouTube skipped');
+  test.setTimeout(600_000);
+  await convert(ALBUM);
+  await expect(page.locator('#work-status')).toContainText('Splitting into 9 songs', { timeout: 400_000 });
+  await expect(page.locator('#done')).toBeVisible({ timeout: 120_000 });
+  await expect(page.locator('#done-title')).toHaveText('Saved 9 songs');
+  await shot('8-album-chapters');
+  const files = fs.readdirSync(outDir).sort();
+  expect(files).toHaveLength(9);
+  expect(files[0]).toBe('01 Vividry - My World.mp3');
+  expect(files[8]).toBe('09 Vividry - High Time.mp3');
+  const first = path.join(outDir, files[0]);
+  expect(tags(first)).toMatchObject({ title: 'Vividry - My World', track: '1/9' });
+  expect(tags(first).album).toMatch(/Your Good Lies/);
+  expect(coverArt(first)).not.toBeNull();
+  // Each song is its Chapter's length, about 188 seconds for the first.
+  const seconds = Number(execFileSync(ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', first], { encoding: 'utf8' }));
+  expect(Math.abs(seconds - 188)).toBeLessThan(2);
+  // Every song goes into Recent songs, first song at the bottom.
+  await page.click('#again');
+  await expect(page.locator('#recent-list li')).toHaveCount(9);
+  await expect(page.locator('#recent-list .recent-name').first()).toHaveText('09 Vividry - High Time.mp3');
 });

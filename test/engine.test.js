@@ -172,3 +172,72 @@ test('levelling brings a quiet song and a loud song to within 1 LU', { skip: !re
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ---- Album chapters ----
+
+const album = (chapters, extra = {}) => ({ duration: 1800, title: 'Vividry - Your Good Lies (Full Album)', chapters, ...extra });
+const ch = (titles) => titles.map((title, i) => ({ start_time: i * 200, end_time: (i + 1) * 200, title }));
+
+test('chapterPlan splits only a long video with at least 3 Chapters', () => {
+  assert.equal(e.chapterPlan(null), null);
+  assert.equal(e.chapterPlan({ duration: 1800, title: 'x' }), null);
+  assert.equal(e.chapterPlan(album(ch(['a', 'b']))), null);
+  assert.equal(e.chapterPlan(album(ch(['Intro', 'Verse', 'Chorus']), { duration: 240 })), null);
+  assert.equal(e.chapterPlan(album(ch(['a', 'b', 'c']))).songs.length, 3);
+  assert.equal(e.chapterPlan(album([...ch(['a', 'b']), { start_time: 400, end_time: 400, title: 'c' }])), null, 'an empty Chapter keeps it whole');
+  const [a, b, c] = ch(['a', 'b', 'c']);
+  assert.equal(e.chapterPlan(album([b, a, c])), null, 'Chapters out of order keep it whole');
+  assert.equal(e.chapterPlan(album([a, { ...b, start_time: 100 }, c])), null, 'overlapping Chapters keep it whole');
+  assert.equal(e.chapterPlan(album([a, b, { start_time: 1900, end_time: 2000, title: 'c' }], { duration: 1800 })), null, 'a Chapter after the end keeps it whole');
+  assert.equal(e.chapterPlan(album([a, b, { ...c, end_time: 9999 }], { duration: 1800 })).songs[2].end, 1800, 'the last Chapter stops at the end');
+});
+
+test('chapterPlan names songs in order, with the artist, and tags them', () => {
+  const plan = e.chapterPlan(album(ch(['01. My World', 'Vividry - Pass Me', '<Untitled Chapter 3>', '99 Luftballons', 'Track 5: Fire (Official Audio)']), { artist: 'Vividry' }));
+  assert.equal(plan.album, 'Vividry - Your Good Lies');
+  assert.deepEqual(plan.songs.map((s) => s.name), ['01 Vividry - My World', '02 Vividry - Pass Me', '03 Vividry - Track 3', '04 Vividry - 99 Luftballons', '05 Vividry - Fire']);
+  assert.deepEqual(plan.songs[0].tags, { title: 'My World', track: '1/5', album: 'Vividry - Your Good Lies', artist: 'Vividry' });
+  assert.deepEqual([plan.songs[1].start, plan.songs[1].end], [200, 400]);
+  const noArtist = e.chapterPlan(album(ch(['weevil', 'moth', 'scarab']), { title: 'music for bugs - full album' }));
+  assert.equal(noArtist.album, 'music for bugs');
+  assert.equal(noArtist.songs[2].name, '03 music for bugs - scarab', 'no artist: the album names it');
+  // A Chapter title with " - " is taken to name the artist already, as full-album videos usually do.
+  assert.equal(e.chapterPlan(album(ch(['Vividry - My World', 'b', 'c']), { title: 'Your Good Lies' })).songs[0].name, '01 Vividry - My World');
+  assert.equal(noArtist.songs[2].tags.artist, undefined);
+});
+
+test('safeName swaps characters files can’t have and caps the length', () => {
+  assert.equal(e.safeName('AC/DC: Back?  in "Black". '), 'AC\u29f8DC\uff1a Back\uff1f in \uff02Black\uff02');
+  assert.ok(Buffer.byteLength(e.safeName('é'.repeat(200))) <= 150);
+  assert.ok(!e.safeName('a' + '😀'.repeat(60)).includes('\ufffd'), 'an emoji is never cut in half');
+  assert.equal(e.safeName('a' + '😀'.repeat(60)), 'a' + '😀'.repeat(37));
+});
+
+test('cutArgs copies one Chapter with its tags and no chapter marks', () => {
+  const args = e.cutArgs('in.mp3', 'out.mp3', 'mp3', { start: 200, end: 400, tags: { title: 'Pass Me', track: '2/5' } });
+  assert.deepEqual(args.slice(args.indexOf('-ss'), args.indexOf('-i') + 2), ['-ss', '200', '-to', '400', '-i', 'in.mp3']);
+  assert.equal(args[args.indexOf('-c') + 1], 'copy');
+  assert.ok(args.join(' ').includes('-map_chapters -1'));
+  assert.ok(args.includes('title=Pass Me') && args.includes('track=2/5'));
+  assert.equal(args.at(-1), 'out.mp3');
+  assert.equal(e.cutArgs('a', 'b', 'm4a', { start: 0, end: 1 })[e.cutArgs('a', 'b', 'm4a', { start: 0, end: 1 }).indexOf('-f') + 1], 'mp4');
+  assert.throws(() => e.cutArgs('a', 'b', 'exe', {}), /Unknown format/);
+  assert.ok(e.cutArgs('a', 'b', 'mp3', { tags: { title: 'x\0y' } }).includes('title=xy'), 'no NULs');
+  const flac = e.cutArgs('a', 'b', 'flac', { start: 1, end: 2 });
+  assert.deepEqual(flac.slice(flac.indexOf('-c'), flac.indexOf('-c') + 4), ['-c', 'copy', '-c:a', 'flac'], 'a FLAC cut is re-encoded losslessly');
+});
+
+test('longEnough reads how far ffmpeg played a song', () => {
+  const progress = 'out_time_us=1000000\nprogress=continue\nout_time_us=185500000\nprogress=end\n';
+  assert.equal(e.longEnough(progress, 188), true);
+  assert.equal(e.longEnough(progress, 240), false);
+  assert.equal(e.longEnough('', 1), false);
+  assert.equal(e.longEnough('out_time_us=0\n', 0), false);
+  assert.deepEqual(e.checkArgs('f.mp3').slice(-7), ['-i', 'f.mp3', '-map', '0:a:0', '-f', 'null', '-']);
+});
+
+test('convertArgs asks for the Chapters of a single video only', () => {
+  const one = e.convertArgs({ url: 'u', format: 'mp3', playlist: false, workDir: 'W', tempDir: 'T', infoFile: 'I' });
+  assert.equal(one[one.indexOf('--print-to-file') + 2], 'I');
+  assert.ok(!e.convertArgs({ url: 'u', format: 'mp3', playlist: true, count: 2, workDir: 'W', tempDir: 'T', infoFile: 'I' }).includes('--print-to-file'));
+});
