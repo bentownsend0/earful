@@ -377,3 +377,76 @@ test('trims the start and end of a song', async () => {
   await expect(page.locator('#trim-end')).toHaveValue('');
   expect(await page.locator('#more-options').evaluate((d) => d.open)).toBe(false);
 });
+
+test('converts a Link list in order, and lists the Link that didn’t work', async () => {
+  await page.fill('#link', SOUNDCLOUD);
+  await page.click('#list-toggle');
+  // The link already typed becomes the first line, and More options is hidden.
+  await expect(page.locator('#links')).toHaveValue(`${SOUNDCLOUD}\n`);
+  await expect(page.locator('#more-options')).toBeHidden();
+  await expect(page.locator('#list-toggle')).toHaveText('Convert one link');
+  // A link typed in the single box after that goes at the top of the list.
+  await page.click('#list-toggle');
+  await page.fill('#link', 'https://soundcloud.com/forss/city-ports');
+  await page.click('#list-toggle');
+  await expect(page.locator('#links')).toHaveValue(`https://soundcloud.com/forss/city-ports\n${SOUNDCLOUD}\n`);
+  // Paste adds a long list whole: a link cut short could still look like a link.
+  const long = Array.from({ length: 50 }, (_, i) => `https://example.com/song?${i}=${'x'.repeat(500)}`);
+  await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), long.join('\n'));
+  await page.click('#paste-list');
+  await expect(page.locator('#links')).toHaveValue(`https://soundcloud.com/forss/city-ports\n${SOUNDCLOUD}\n${long.join('\n')}\n`);
+  // A line that isn't a link is named, and nothing starts.
+  await page.fill('#links', `${SOUNDCLOUD}\nnot a link\n`);
+  await page.click('#convert');
+  await expect(page.locator('#links-error')).toHaveText('Line 2 isn’t a link. Each line should be one link, starting with https://');
+  await expect(page.locator('#ready')).toBeVisible();
+  // Blank lines and repeats are skipped, so this is 3 Links.
+  await page.fill('#links', `${SOUNDCLOUD}\n\nhttps://soundcloud.com/forss/city-ports\n${SOUNDCLOUD}\nhttps://example.com/\n`);
+  await shot('11-link-list');
+  await page.click('#convert');
+  await expect(page.locator('#work-link')).toHaveText(/^Link \d of 3$/);
+  await expect(page.locator('#done')).toBeVisible({ timeout: 240_000 });
+  await shot('12-link-list-done');
+  await expect(page.locator('#done-title')).toHaveText('Saved 2 songs');
+  expect(fs.readdirSync(outDir).sort()).toEqual(['Forss - City Ports.mp3', 'Forss - Flickermood.mp3']);
+  await expect(page.locator('#failed')).toBeVisible();
+  await expect(page.locator('#failed-title')).toHaveText('This link didn’t work');
+  await expect(page.locator('#failed-list li')).toHaveCount(1);
+  await expect(page.locator('#failed-list .failed-link')).toHaveText('https://example.com/');
+  await expect(page.locator('#rename')).toBeHidden();
+  await page.click('#copy-failed');
+  const copied = await app.evaluate(({ clipboard }) => clipboard.readText());
+  expect(copied).toContain('3 links, 2 songs saved');
+  expect(copied).toContain('Link: https://example.com/');
+  // Convert another goes back to one Link.
+  await page.click('#again');
+  await expect(page.locator('#one-box')).toBeVisible();
+  await expect(page.locator('#list-box')).toBeHidden();
+  await expect(page.locator('#links')).toHaveValue('');
+});
+
+test('asks once about the Playlists in a Link list, and Cancel goes back', async () => {
+  await page.click('#list-toggle');
+  await page.fill('#links', `${SOUNDCLOUD}\n${SOUNDCLOUD_SET}`);
+  await page.click('#convert');
+  await expect(page.locator('#playlist')).toBeVisible({ timeout: 90_000 });
+  await expect(page.locator('#playlist-title')).toHaveText('One link is a playlist');
+  await expect(page.locator('#playlist-text')).toHaveText(/^2 links, \d+ songs in all\. One of them is a playlist\. Do you want all the songs\?$/);
+  await shot('13-link-list-playlist');
+  await page.click('#playlist button[value="cancel"]');
+  await expect(page.locator('#ready')).toBeVisible();
+  await expect(page.locator('#list-box')).toBeVisible();
+  expect(fs.readdirSync(outDir)).toEqual([]);
+});
+
+test('lists every Link’s reason when none of a Link list works', async () => {
+  await page.click('#list-toggle');
+  await page.fill('#links', 'https://example.com/\nhttps://example.com/another');
+  await page.click('#convert');
+  await expect(page.locator('#error')).toBeVisible({ timeout: 90_000 });
+  await expect(page.locator('#error-message')).toHaveText('None of the links worked.');
+  await expect(page.locator('#error-failed li')).toHaveCount(2);
+  await expect(page.locator('#error-failed .failed-link')).toHaveText(['https://example.com/', 'https://example.com/another']);
+  await expect(page.locator('#different')).toHaveText('Change the links');
+  await shot('14-link-list-failed');
+});

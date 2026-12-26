@@ -247,25 +247,40 @@ const handle = (name, fn) => ipcMain.handle(name, (event, ...args) => {
   return fn(event, ...args);
 });
 
-let probed = null; // the last Link looked up, so a Playlist can't grow past the count he agreed to
+// The Links looked up for this Conversion (one, or each in a Link list), so a Playlist can't grow past the count he
+// agreed to. A lookup that isn't part of a Link list starts afresh.
+const probed = new Map();
 
-handle('probe', async (_e, link) => {
+handle('probe', async (_e, link, inList) => {
   const url = engine.checkLink(link);
+  if (inList !== true || probed.size >= engine.MAX_LINKS) probed.clear();
   const current = startJob();
   await ready(current);
   const result = await run(current, engine.probeArgs(url, deno), { timeout: 90_000 });
   if (result.cancelled) return { cancelled: true };
-  if (result.code !== 0) throw new Error(result.stderr === NO_ENGINE ? NO_ENGINE : engine.friendlyError(result.stderr));
-  probed = { url, ...engine.readProbe(url, result.stdout) };
-  return probed;
+  if (result.code !== 0) {
+    // The log goes with the plain reason, for Copy details.
+    const message = result.stderr === NO_ENGINE ? NO_ENGINE : engine.friendlyError(result.stderr);
+    throw new Error(JSON.stringify({ message, details: result.stderr.slice(-4000) }));
+  }
+  const info = { url, ...engine.readProbe(url, result.stdout) };
+  probed.set(url, info);
+  return info;
 });
+
+// A Link list, checked before anything starts, so the page can name the lines that aren't Links.
+handle('check-links', (_e, text) => engine.readLinks(text));
 
 // Start at and End at, checked before anything starts. The page asks first, so it can show the message by the box.
 handle('check-trim', (_e, start, end) => engine.readTrim(start, end));
 
-handle('convert', async (event, { link, format, playlist, even, trim }) => {
+// list: 'first' or 'next' for a Link of a Link list. After the first, the songs already saved stay in `saved` for
+// Play, and a Link list's songs can't have their names fixed.
+const SAVE_FAILED = 'Riplay couldn\u2019t save every song. The disk may be full.';
+handle('convert', async (event, { link, format, playlist, even, trim, list }) => {
   const url = engine.checkLink(link);
-  const known = probed?.url === url ? probed : null;
+  const known = probed.get(url) ?? null;
+  const adding = list === 'next';
   const many = playlist === true && known?.isPlaylist === true;
   // A Playlist is converted whole, so its songs aren't trimmed.
   const times = many ? { trim: null } : engine.readTrim(trim?.start, trim?.end);
@@ -273,7 +288,8 @@ handle('convert', async (event, { link, format, playlist, even, trim }) => {
   const current = startJob();
   // "Just this song" on a playlist Link converts the one song's own address.
   const source = !many && known?.singleUrl ? known.singleUrl : url;
-  saved = [];
+  if (!adding) saved = [];
+  const before = saved.length;
   renamable = false;
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'riplay-'));
   current.scratch = scratch; // removed at quit too, if Riplay is closed part way through
@@ -317,15 +333,17 @@ handle('convert', async (event, { link, format, playlist, even, trim }) => {
     } catch (err) {
       // A full disk part way through: the songs already saved still go into Recent songs.
       await addRecent(saved).catch(() => {});
+      // In a Link list the page counts the songs that did reach the folder, and carries on.
+      if (list) return { names: saved.slice(before).map((file) => path.basename(file)), failed: { message: SAVE_FAILED, details: String(err.message) } };
       throw err;
     }
-    if (saved.length === 0) {
+    if (saved.length === before) {
       const message = result.stderr === NO_ENGINE ? NO_ENGINE : engine.friendlyError(result.stderr);
       throw Object.assign(new Error(message), { details: result.stderr });
     }
     await addRecent(saved).catch((err) => console.error(`Couldn't save Recent songs: ${err.message}`));
     // Fix the name: only for one song, not a Playlist or Album chapters.
-    renamable = !many && saved.length === 1;
+    renamable = !many && !list && saved.length === 1;
     // The boxes start from the song's own tags: yt-dlp fills in the artist from the uploader when the video has none.
     let song = null;
     if (renamable) {
@@ -334,7 +352,7 @@ handle('convert', async (event, { link, format, playlist, even, trim }) => {
       const tags = read.code === 0 ? engine.tagsFrom(read.stdout) : {};
       song = engine.songParts(tags.title ? tags : info, path.basename(saved[0]));
     }
-    return { names: saved.map((file) => path.basename(file)), song };
+    return { names: saved.slice(before).map((file) => path.basename(file)), song };
   } catch (err) {
     // Electron drops custom properties, so carry details inside the message.
     throw new Error(JSON.stringify({ message: err.message, details: (err.details || err.stack || '').slice(-4000) }));
@@ -663,8 +681,13 @@ handle('open-folder', async () => {
   return (await shell.openPath(outDir)) && problem;
 });
 // Electron 45 made clipboard reads async.
-handle('read-clipboard', async () => String(await clipboard.readText()).slice(0, 2000));
-handle('copy', (_e, text) => clipboard.writeText(String(text).slice(0, 10_000)));
+// Never cut short: a cut link can still look like a link. Anything this long is no list of Links, so it's left out.
+const CLIPBOARD_MAX = 1_000_000;
+handle('read-clipboard', async () => {
+  const text = String(await clipboard.readText());
+  return text.length > CLIPBOARD_MAX ? '' : text;
+});
+handle('copy', (_e, text) => clipboard.writeText(String(text).slice(0, CLIPBOARD_MAX)));
 
 app.whenReady().then(async () => {
   // A copy left by saving a name when Riplay was closed part way through.

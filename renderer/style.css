@@ -138,8 +138,25 @@ h1:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; border
   font: inherit;
   font-size: 1.125rem;
 }
-.field input::placeholder { color: var(--placeholder); }
-.field input:focus-visible { outline: none; }
+.field input::placeholder, .field textarea::placeholder { color: var(--placeholder); }
+.field input:focus-visible, .field textarea:focus-visible { outline: none; }
+
+/* Link list: one Link per line, Paste beside the top line. */
+.list-field { align-items: flex-start; }
+.field textarea {
+  flex: 1;
+  min-width: 0;
+  padding: 0.75rem;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 1.125rem;
+  line-height: 1.5;
+  resize: vertical;
+}
+#list-box .box-label { display: block; margin: 0 0 0.375rem; }
+.list-toggle { margin: 0.375rem 0 0; }
 
 .paste {
   flex: none;
@@ -305,6 +322,16 @@ button { font: inherit; }
 }
 .track:empty { display: none; }
 
+.work-link { margin: 0 0 0.25rem; color: var(--text-soft); font-weight: 700; }
+
+/* Link list: the Links that didn't work, each with its reason. */
+.failed { margin: 0 0 1.5rem; }
+.failed h2 { margin: 0 0 0.5rem; font-size: 1.125rem; }
+.failed ul { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.failed li { padding: 0.5rem 0; border-bottom: 1px solid var(--line); }
+.failed-link { display: block; font-weight: 700; overflow-wrap: anywhere; }
+.failed-why { display: block; color: var(--text-soft); }
+
 /* ---- Footer ---- */
 
 .footer {
@@ -342,7 +369,7 @@ dialog::backdrop { background: rgb(10 6 10 / 0.72); overflow: hidden; overscroll
 
 /* Windows Contrast Themes drop shadows and backgrounds; keep focus and shapes visible. */
 @media (forced-colors: active) {
-  .field input:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+  .field input:focus-visible, .field textarea:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
   .primary { border: 2px solid ButtonText; }
   dialog { border-color: CanvasText; }
 }
