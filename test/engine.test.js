@@ -233,6 +233,8 @@ test('longEnough reads how far ffmpeg played a song', () => {
   assert.equal(e.longEnough(progress, 240), false);
   assert.equal(e.longEnough('', 1), false);
   assert.equal(e.longEnough('out_time_us=0\n', 0), false);
+  assert.equal(e.playedSeconds('out_time_us=1000000\nout_time_us=2500000\n'), 2.5);
+  assert.equal(e.playedSeconds(''), 0);
   assert.deepEqual(e.checkArgs('f.mp3').slice(-7), ['-i', 'f.mp3', '-map', '0:a:0', '-f', 'null', '-']);
 });
 
@@ -292,4 +294,49 @@ test('tagsFrom reads the artist and title that ffmpeg prints, escapes and all', 
   assert.deepEqual(e.tagsFrom(text), { title: 'Two\nlines', artist: 'A=b;c#d\\e' });
   assert.deepEqual(e.tagsFrom(';FFMETADATA1\n# title=no\nencoder=x\n'), {});
   assert.deepEqual(e.tagArgs('a.mp3').slice(-5), ['-i', 'a.mp3', '-f', 'ffmetadata', '-']);
+});
+
+test('parseTime reads seconds, minutes and hours', () => {
+  assert.equal(e.parseTime(''), null);
+  assert.equal(e.parseTime('   '), null);
+  assert.equal(e.parseTime(' 45 '), 45);
+  assert.equal(e.parseTime('0:45'), 45);
+  assert.equal(e.parseTime('1:02:30'), 3750);
+  assert.equal(e.parseTime('1:05.5'), 65.5);
+  assert.equal(e.parseTime('2,25'), 2.25);
+  for (const bad of ['1:60', '1:00:60', 'abc', '12345', '1:2:3:4', '-5', '1:', ':30', '0:45 sec']) assert.ok(Number.isNaN(e.parseTime(bad)), bad);
+  assert.equal(e.parseTime(45), null, 'strings only');
+});
+
+test('readTrim checks the two boxes together', () => {
+  assert.deepEqual(e.readTrim('', ''), { trim: null, entered: false });
+  assert.deepEqual(e.readTrim('0', ''), { trim: null, entered: true });
+  assert.deepEqual(e.readTrim('0:10', ''), { trim: { start: 10, end: null }, entered: true });
+  assert.deepEqual(e.readTrim('', '3:00'), { trim: { start: null, end: 180 }, entered: true });
+  assert.deepEqual(e.readTrim('0:10', '0:40'), { trim: { start: 10, end: 40 }, entered: true });
+  assert.deepEqual(e.readTrim('oops', ''), { error: 'Riplay can\u2019t read that time. Type it like 0:45 or 1:02:30.', field: 'start' });
+  assert.equal(e.readTrim('', 'oops').field, 'end');
+  assert.deepEqual(e.readTrim('1:00', '0:30'), { error: 'End at has to be later than Start at.', field: 'end' });
+  assert.equal(e.readTrim('1:00', '1:00').field, 'end');
+  assert.equal(e.readTrim('', '0').field, 'end');
+});
+
+test('trimArgs seeks a little early and cuts the decoded sound exactly, keeping Cover art and tags but not chapter marks', () => {
+  assert.deepEqual(e.trimArgs('in.mp3', 'out.part', 'mp3', { start: 10, end: 40 }), ['-hide_banner', '-nostdin', '-y', '-ss', '9.75',
+    '-i', 'in.mp3', '-map', '0:a', '-map', '0:v?', '-map_metadata', '0', '-map_chapters', '-1',
+    '-af', 'atrim=start=0.25:end=30.25,asetpts=PTS-STARTPTS', '-c', 'copy',
+    '-c:a', 'libmp3lame', '-q:a', '0', '-id3v2_version', '3', '-f', 'mp3', 'out.part']);
+  const endOnly = e.trimArgs('in.m4a', 'out.part', 'm4a', { start: null, end: 90 });
+  assert.ok(!endOnly.includes('-ss'));
+  assert.ok(endOnly.includes('atrim=end=90,asetpts=PTS-STARTPTS'));
+  // A start near the beginning isn't seeked to at all, and the times stay tidy.
+  assert.ok(e.trimArgs('in.flac', 'o', 'flac', { start: 0.1, end: null }).includes('atrim=start=0.1,asetpts=PTS-STARTPTS'));
+  assert.ok(e.trimArgs('in.flac', 'o', 'flac', { start: 45.3, end: 50.1 }).includes('atrim=start=0.25:end=5.05,asetpts=PTS-STARTPTS'));
+  assert.throws(() => e.trimArgs('a', 'b', 'exe', { start: 1 }), /Unknown format/);
+});
+
+test('clock writes seconds the way they are typed', () => {
+  assert.equal(e.clock(45.9), '0:45');
+  assert.equal(e.clock(192), '3:12');
+  assert.equal(e.clock(3750), '1:02:30');
 });

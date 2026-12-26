@@ -188,8 +188,15 @@ test('asks before converting a Playlist, and Cancel goes back', async () => {
   await convert(SOUNDCLOUD_SET);
   await expect(page.locator('#playlist')).toBeVisible({ timeout: 60_000 });
   await shot('8-playlist');
+  await expect(page.locator('#playlist-trim')).toBeHidden();
   await page.click('#playlist button[value="cancel"]');
   await expect(page.locator('#ready')).toBeVisible();
+  // With a trim set, it says the whole Playlist won't be trimmed.
+  await page.click('#more-options summary');
+  await page.fill('#trim-start', '0:10');
+  await page.click('#convert');
+  await expect(page.locator('#playlist-trim')).toBeVisible({ timeout: 60_000 });
+  await page.click('#playlist button[value="cancel"]');
 });
 
 test('Cancel stops a Conversion', async () => {
@@ -322,4 +329,51 @@ test('fixes the song name on the done screen', async () => {
   await expect(page.locator('#recent-list .recent-name')).toHaveText([titleOnly]);
   // The page can't rename anything else.
   expect(await page.evaluate(() => window.riplay.rename(1, { title: 'x' }))).toHaveProperty('error');
+});
+
+test('trims the start and end of a song', async () => {
+  // A time Riplay can't read is explained by the box, and nothing starts.
+  await page.fill('#link', SOUNDCLOUD);
+  await page.click('#more-options summary');
+  await page.fill('#trim-start', 'soon');
+  await page.click('#convert');
+  await expect(page.locator('#trim-error')).toHaveText('Riplay can’t read that time. Type it like 0:45 or 1:02:30.');
+  await expect(page.locator('#trim-start')).toBeFocused();
+  await expect(page.locator('#ready')).toBeVisible();
+  await page.fill('#trim-start', '0:40');
+  await page.fill('#trim-end', '0:10');
+  await page.click('#convert');
+  await expect(page.locator('#trim-error')).toHaveText('End at has to be later than Start at.');
+  await expect(page.locator('#trim-end')).toHaveAttribute('aria-invalid', 'true');
+  // A Start at past the end of the song is caught once it's downloaded, as sites can give the wrong length.
+  await page.fill('#trim-start', '59:00');
+  await page.fill('#trim-end', '');
+  await page.click('#convert');
+  await expect(page.locator('#trim-error')).toContainText(/^That video is only \d+:\d\d long, so Start at has to be earlier than that\.$/, { timeout: 120_000 });
+  await expect(page.locator('#ready')).toBeVisible();
+  expect(fs.readdirSync(outDir)).toEqual([]);
+  // The times were for that link: a different link starts without them.
+  await page.fill('#link', 'https://example.com/another');
+  await expect(page.locator('#trim-start')).toHaveValue('');
+  await page.fill('#link', SOUNDCLOUD);
+  // 0:10 to 0:40 keeps 30 seconds, with the Cover art and tags.
+  await page.click('#more-options summary');
+  await page.fill('#trim-start', '0:10');
+  await page.fill('#trim-end', '0:40');
+  await shot('10-trim');
+  // Convert pressed twice before the times are checked still saves one song.
+  await page.evaluate(() => { const form = document.getElementById('form'); form.requestSubmit(); form.requestSubmit(); });
+  await expect(page.locator('#done')).toBeVisible({ timeout: 120_000 });
+  const files = fs.readdirSync(outDir);
+  expect(files).toEqual(['Forss - Flickermood.mp3']);
+  const file = path.join(outDir, files[0]);
+  const seconds = Number(execFileSync(ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file], { encoding: 'utf8' }));
+  expect(Math.abs(seconds - 30)).toBeLessThan(0.5);
+  expect(coverArt(file)).not.toBeNull();
+  expect(tags(file)).toMatchObject({ title: 'Flickermood' });
+  // The boxes are cleared for the next link.
+  await page.click('#again');
+  await expect(page.locator('#trim-start')).toHaveValue('');
+  await expect(page.locator('#trim-end')).toHaveValue('');
+  expect(await page.locator('#more-options').evaluate((d) => d.open)).toBe(false);
 });

@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('riplay', {
   probe: (link) => ipcRenderer.invoke('probe', link),
+  checkTrim: (start, end) => ipcRenderer.invoke('check-trim', start, end),
   convert: (options) => ipcRenderer.invoke('convert', options),
   cancel: () => ipcRenderer.invoke('cancel'),
   play: (index) => ipcRenderer.invoke('play', index),

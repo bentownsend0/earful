@@ -77,6 +77,22 @@
           <span><strong>Make every song the same volume</strong><small>Quiet songs get louder and loud ones quieter. Takes a little longer, and slightly changes the sound.</small></span>
         </label>
 
+        <details id="more-options" class="more-options">
+          <summary>More options</summary>
+          <p class="note">Cut the start or end off the song, like talking before it starts. Type a time like 0:45 or 1:02:30, or leave a box empty.</p>
+          <div class="trim">
+            <div>
+              <label for="trim-start" class="box-label">Start at</label>
+              <div class="field"><input id="trim-start" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="12" placeholder="The start"></div>
+            </div>
+            <div>
+              <label for="trim-end" class="box-label">End at</label>
+              <div class="field"><input id="trim-end" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="12" placeholder="The end"></div>
+            </div>
+          </div>
+          <p id="trim-error" class="field-error" role="alert" hidden></p>
+        </details>
+
         <button type="submit" id="convert" class="primary">Convert to MP3</button>
       </form>
 
@@ -145,6 +161,7 @@
   <dialog id="playlist" aria-labelledby="playlist-title">
     <h1 id="playlist-title">This link is a playlist</h1>
     <p id="playlist-text"></p>
+    <p id="playlist-trim" class="note" hidden>If you convert all of them, they won’t be trimmed.</p>
     <form method="dialog" class="dialog-actions">
       <button value="all" id="playlist-all" class="primary" autofocus>Convert all</button>
       <button value="one" id="playlist-one" class="secondary">Just this song</button>

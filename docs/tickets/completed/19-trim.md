@@ -1,0 +1,20 @@
+# 19. Trim the start and end
+
+- Add a **More options** section, closed by default, under Even volume. Inside it, two optional boxes: **Start at** and **End at**, taking times like `0:45` or `1:02:30`.
+- Riplay trims the song after downloading, with its own ffmpeg step like Even volume, re-encoding to the chosen Format and keeping the Cover art and tags. Trimming happens before Even volume.
+- Leaving both boxes empty changes nothing. Leaving one empty means the start or end of the video.
+- Check the times before starting. A time Riplay can't read, or an end that isn't after the start, shows a plain message by the box, the same way a bad link does. An end past the song's length means the end of the song.
+- Trimming is for a single video. For a Playlist, say it can't be trimmed and convert it whole. With times set, Album chapters (ticket 17) don't split the video.
+- The boxes are cleared after each Conversion, so a trim isn't applied to the next link by mistake.
+- Progress says "Trimming the song" while it runs.
+- Unit tests cover reading times and the ffmpeg args. The e2e test trims a song and checks its length with ffprobe, and checks a bad time is refused.
+
+Done when a video with talking before the song can be saved as just the song.
+
+## Outcome
+
+Done. The main screen has a **More options** section, closed by default, under Even volume, with **Start at** and **End at** boxes and a short note on what they're for. `engine.parseTime` reads `45`, `0:45`, `1:02:30` and fractions like `0:45.5`, and refuses anything else, such as `1:75`. `engine.readTrim` checks both boxes together and names the box to fix. Convert checks the times through main (`check-trim`) before anything starts, and a problem shows by that box, read out to screen readers, with the section opened and the box focused. An End at past the end means the end of the song.
+
+Main checks the times again itself. After yt-dlp saves the song, `trimSong` runs ffmpeg (`engine.trimArgs`: re-encoding the sound to the chosen Format, copying only the sound, Cover art and tags, so no chapter marks or old M4A chapter track) into a `.part` file, checks it plays and, with End at set, is End at less Start at long, then puts it in place. ffmpeg seeks a quarter of a second early and the `atrim` filter cuts the decoded sound at the exact time, because seeking straight into an MP3 left the first moments silent. Only if the trim comes up short does Riplay play the downloaded song through to find its real length, as that is slow on long videos. If Start at is past the real end, nothing is saved and the box says "That video is only M:SS long, so Start at has to be earlier than that." This is checked against the downloaded song rather than the length the site gives, which can be wrong. It runs before Even volume. Progress says "Trimming the song". If ffmpeg fails the screen says "Riplay couldn’t trim the song. Check that Start at is earlier than the end of the video." With any time typed, even `0:00` (sent to main though it cuts nothing), Album chapters don't split the video. For a Playlist, the dialog says "If you convert all of them, they won’t be trimmed", and the songs are converted whole. The boxes are cleared after each Conversion, and when the link is changed after a cancelled or failed one, so a trim is only used on the link it was typed for. Convert pressed twice quickly starts one Conversion. Closing Riplay part way through removes the downloaded video and part-made song. Review also found that Even volume could fail on a short FLAC song (loudnorm passed the encoder blocks that were too big); `asetnsamples` after loudnorm fixes it.
+
+Unit tests cover reading times, checking both boxes, the ffmpeg args and writing a time. The e2e test tries a time Riplay can't read, an end before the start and a start past the end of the downloaded song, then trims 0:10–0:40 and checks the song is 30 seconds long with its Cover art and title, and that the boxes are empty afterwards. It also checks a new link clears the times, and that Convert pressed twice saves one song. The Playlist test checks the dialog note. The how-to sheet mentions More options.

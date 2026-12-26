@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const FORMAT_NAMES = { mp3: 'MP3', m4a: 'M4A', wav: 'WAV', flac: 'FLAC' };
 
-const state = { link: '', format: 'mp3', even: false, playlist: false, count: 1, title: null, names: [], details: '' };
+const state = { link: '', format: 'mp3', even: false, trim: null, playlist: false, count: 1, title: null, names: [], details: '' };
 
 function show(screen) {
   for (const id of ['ready', 'working', 'done', 'error']) $(id).hidden = id !== screen;
@@ -67,26 +67,75 @@ async function fillFromClipboard({ force } = {}) {
     $('link').value = text;
     setPasteNote(force !== true);
     setLinkError('');
+    linkChanged();
   } else if (force) {
     setLinkError('There’s no link copied yet. Copy the address of the video or song page first.');
   }
 }
 
 $('paste').addEventListener('click', () => fillFromClipboard({ force: true }).then(() => $('link').focus()));
-$('link').addEventListener('input', () => { setPasteNote(false); setLinkError(''); });
+// A trim is for the link it was typed for: a new link after a cancelled or failed Conversion starts without one.
+function linkChanged() {
+  if (state.trimLink && $('link').value.trim() !== state.trimLink) clearTrim();
+}
+$('link').addEventListener('input', () => { setPasteNote(false); setLinkError(''); linkChanged(); });
 window.addEventListener('focus', () => { if (!$('ready').hidden) fillFromClipboard(); });
 
+// ---- More options: Trim ----
+
+const TRIM_BOXES = { start: 'trim-start', end: 'trim-end' };
+
+function setTrimError(message, field) {
+  $('trim-error').textContent = message || '';
+  $('trim-error').hidden = !message;
+  for (const [name, id] of Object.entries(TRIM_BOXES)) {
+    const bad = Boolean(message) && name === field;
+    if (bad) $(id).setAttribute('aria-invalid', 'true'); else $(id).removeAttribute('aria-invalid');
+    if (bad) $(id).setAttribute('aria-describedby', 'trim-error'); else $(id).removeAttribute('aria-describedby');
+  }
+  if (message) {
+    $('more-options').open = true;
+    $(TRIM_BOXES[field]).focus();
+  }
+}
+
+for (const id of Object.values(TRIM_BOXES)) $(id).addEventListener('input', () => setTrimError(''));
+
+// Cleared after each Conversion, so a trim isn't used on the next link by mistake.
+function clearTrim() {
+  state.trimLink = null;
+  $('trim-start').value = '';
+  $('trim-end').value = '';
+  $('more-options').open = false;
+  setTrimError('');
+}
+
+// One Conversion at a time, even if Convert is pressed twice before the times are checked.
+let submitting = false;
 $('form').addEventListener('submit', async (event) => {
   event.preventDefault();
+  if (submitting) return;
+  submitting = true;
+  try { await submit(); } finally { submitting = false; }
+});
+
+async function submit() {
   const link = $('link').value.trim();
   if (!link) return setLinkError('Paste a link first.'), $('link').focus();
   if (!looksLikeLink(link)) return setLinkError('That doesn’t look like a link. It should start with https://'), $('link').focus();
   setLinkError('');
+  const times = { start: $('trim-start').value, end: $('trim-end').value };
+  const checked = await window.riplay.checkTrim(times.start, times.end);
+  if (checked.error) return setTrimError(checked.error, checked.field);
+  setTrimError('');
   state.link = link;
   state.format = format();
   state.even = $('even').checked;
+  // Sent whenever a time is typed, even 0:00 that cuts nothing, so Album chapters don't split the video.
+  state.trim = checked.entered ? times : null;
+  state.trimLink = times.start.trim() || times.end.trim() ? link : null;
   await start();
-});
+}
 
 // ---- Working ----
 
@@ -133,6 +182,7 @@ function askPlaylist(info) {
   $('playlist-text').textContent = `“${info.title || 'This playlist'}” has ${songs}. Do you want all of them?`;
   $('playlist-all').textContent = `Convert all ${songs}`;
   $('playlist-one').hidden = !info.singleUrl;
+  $('playlist-trim').hidden = !state.trim;
   dialog.returnValue = '';
   dialog.showModal();
   return new Promise((resolve) => dialog.addEventListener('close', () => resolve(dialog.returnValue || 'cancel'), { once: true }));
@@ -147,6 +197,7 @@ window.riplay.onProgress((update) => {
   // Downloading fills the first 85% of each song, turning it into the Format the rest.
   const songShare = update.type === 'downloading' ? (update.fraction ?? 0) * 0.85 : update.done ? 1 : 0.9;
   const value = playlist ? (index - 1 + songShare) / update.count : songShare;
+  if (update.type === 'trimming') return setProgress(null, 'Trimming the song');
   if (update.type === 'splitting') return setProgress(null, `Splitting into ${update.count} songs`);
   if (update.type === 'levelling') {
     const which = update.count > 1 ? `Song ${update.index} of ${update.count}: ` : '';
@@ -166,8 +217,13 @@ async function convert() {
   $('work-title').textContent = state.title || (state.playlist ? 'Your playlist' : 'Your song');
   setProgress(0, 'Starting');
   try {
-    const result = await window.riplay.convert({ link: state.link, format: state.format, playlist: state.playlist, even: state.even });
+    const result = await window.riplay.convert({ link: state.link, format: state.format, playlist: state.playlist, even: state.even, trim: state.trim });
     if (result.cancelled) return backToReady();
+    // Start at turned out to be past the end of the song as downloaded.
+    if (result.trimError) {
+      backToReady();
+      return setTrimError(result.trimError, result.field);
+    }
     state.names = result.names;
     state.song = result.song;
     finish();
@@ -224,6 +280,7 @@ function finish() {
   $('play').textContent = many ? 'Play the first song' : 'Play';
   $('done-where').textContent = `${many ? 'They’re' : 'It’s'} in your Music folder, in Riplay.`;
   showRename(state.song);
+  clearTrim();
   show('done');
 }
 
