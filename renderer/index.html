@@ -40,14 +40,25 @@
       <p class="lede">From YouTube, Vimeo, SoundCloud and most music sites.</p>
 
       <form id="form" novalidate>
-        <label for="link" class="visually-hidden">Link to a video or song</label>
-        <div class="field">
-          <input id="link" type="url" inputmode="url" autocomplete="off" spellcheck="false"
-                 placeholder="https://www.youtube.com/watch?v=…">
-          <button type="button" id="paste" class="paste">Paste</button>
+        <div id="one-box">
+          <label for="link" class="visually-hidden">Link to a video or song</label>
+          <div class="field">
+            <input id="link" type="url" inputmode="url" autocomplete="off" spellcheck="false"
+                   placeholder="https://www.youtube.com/watch?v=…">
+            <button type="button" id="paste" class="paste">Paste</button>
+          </div>
+          <p id="link-note" class="note" hidden>Pasted from what you last copied.</p>
+          <p id="link-error" class="field-error" hidden></p>
         </div>
-        <p id="link-note" class="note" hidden>Pasted from what you last copied.</p>
-        <p id="link-error" class="field-error" hidden></p>
+        <div id="list-box" hidden>
+          <label for="links" class="box-label">Links, one on each line</label>
+          <div class="field list-field">
+            <textarea id="links" rows="6" autocomplete="off" spellcheck="false" placeholder="https://…"></textarea>
+            <button type="button" id="paste-list" class="paste">Paste</button>
+          </div>
+          <p id="links-error" class="field-error" role="alert" hidden></p>
+        </div>
+        <button type="button" id="list-toggle" class="text list-toggle">Convert several links</button>
 
         <fieldset class="formats">
           <legend>Save as</legend>
@@ -103,6 +114,7 @@
     </section>
 
     <section id="working" class="screen" aria-labelledby="work-title" hidden>
+      <p id="work-link" class="work-link" aria-live="polite" hidden></p>
       <h1 id="work-title" tabindex="-1">Looking up the link</h1>
       <div class="dial">
         <progress id="progress" max="1" aria-labelledby="work-title"></progress>
@@ -121,6 +133,11 @@
       <h1 id="done-title" tabindex="-1">Saved</h1>
       <p id="done-name" class="track"></p>
       <p id="done-where" class="lede">It’s in your Music folder, in Riplay.</p>
+      <div id="failed" class="failed" hidden>
+        <h2 id="failed-title">These links didn’t work</h2>
+        <ul id="failed-list" aria-labelledby="failed-title"></ul>
+        <button type="button" id="copy-failed" class="text">Copy details for whoever helps you</button>
+      </div>
       <div class="actions">
         <button type="button" id="play" class="primary">Play</button>
         <button type="button" id="show" class="secondary">Show in folder</button>
@@ -143,6 +160,7 @@
     <section id="error" class="screen" aria-labelledby="error-title" hidden>
       <h1 id="error-title" tabindex="-1" aria-describedby="error-message">That didn’t work</h1>
       <p id="error-message" class="lede"></p>
+      <div id="error-failed-box" class="failed" hidden><ul id="error-failed" aria-label="The links that didn’t work"></ul></div>
       <div class="actions">
         <button type="button" id="retry" class="primary">Try again</button>
         <button type="button" id="different" class="secondary">Use a different link</button>

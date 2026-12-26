@@ -103,6 +103,35 @@ function levelArgs(input, output, format) {
     '-af', `${LOUDNORM},asetnsamples=n=4096:p=0`, '-ar', '44100', ...ENCODERS[format], output];
 }
 
+// Link list: several Links pasted one per line, converted one after another.
+const MAX_LINKS = 50;
+
+/**
+ * The Links in a Link list, in order, without blank lines or repeats: { links } or { error }. A line that isn't a
+ * Link is named by its line number, and nothing starts.
+ */
+function readLinks(text) {
+  const lines = String(text ?? '').split(/\r\n|\r|\n/);
+  const links = new Set(); // a Set, so a huge paste is still refused quickly
+  const bad = [];
+  lines.forEach((line, i) => {
+    const t = line.trim();
+    if (!t) return;
+    let url = null;
+    try { url = /^https?:\/\/\S+$/i.test(t) ? checkLink(t) : null; } catch { url = null; }
+    if (!url) return bad.push(i + 1);
+    links.add(url);
+  });
+  if (bad.length === 1) return { error: `Line ${bad[0]} isn\u2019t a link. Each line should be one link, starting with https://` };
+  if (bad.length > 1) {
+    const named = bad.length > 6 ? `${bad.slice(0, 5).join(', ')} and ${bad.length - 5} more` : `${bad.slice(0, -1).join(', ')} and ${bad.at(-1)}`;
+    return { error: `Lines ${named} aren\u2019t links. Each line should be one link, starting with https://` };
+  }
+  if (links.size === 0) return { error: 'Paste some links first, one on each line.' };
+  if (links.size > MAX_LINKS) return { error: `That\u2019s ${links.size} links. Riplay can take up to ${MAX_LINKS} at a time.` };
+  return { links: [...links] };
+}
+
 // Trim: Start at and End at, under More options.
 const TRIM_UNREADABLE = 'Riplay can\u2019t read that time. Type it like 0:45 or 1:02:30.';
 
@@ -384,4 +413,4 @@ function versionNewer(a, b) {
 // "group:everyone deny delete" on home folders) are fine.
 const aclAllows = (listing) => /^\s*\d+: .*\sallow\s/m.test(listing);
 
-module.exports = { FORMATS, BASE, tidyTitle, safeName, cleanTag, songName, songParts, chapterPlan, cutArgs, checkArgs, parseTime, readTrim, trimArgs, tagArgs, tagsFrom, playedSeconds, longEnough, clock, levelArgs, versionNewer, aclAllows, freeName, savedName, checkLink, probeArgs, readProbe, convertArgs, parseLine, friendlyError };
+module.exports = { MAX_LINKS, readLinks, FORMATS, BASE, tidyTitle, safeName, cleanTag, songName, songParts, chapterPlan, cutArgs, checkArgs, parseTime, readTrim, trimArgs, tagArgs, tagsFrom, playedSeconds, longEnough, clock, levelArgs, versionNewer, aclAllows, freeName, savedName, checkLink, probeArgs, readProbe, convertArgs, parseLine, friendlyError };

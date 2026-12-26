@@ -340,3 +340,25 @@ test('clock writes seconds the way they are typed', () => {
   assert.equal(e.clock(192), '3:12');
   assert.equal(e.clock(3750), '1:02:30');
 });
+
+test('readLinks keeps the Links in order, without blank lines or repeats', () => {
+  assert.deepEqual(e.readLinks('https://a.com/1\n\n  https://a.com/1  \r\nhttps://b.com/2\n'), { links: ['https://a.com/1', 'https://b.com/2'] });
+  assert.deepEqual(e.readLinks('https://a.com/1\rhttps://b.com/2'), { links: ['https://a.com/1', 'https://b.com/2'] });
+});
+
+test('readLinks names the lines that aren\u2019t Links', () => {
+  assert.equal(e.readLinks('https://a.com\nhello').error, 'Line 2 isn\u2019t a link. Each line should be one link, starting with https://');
+  assert.equal(e.readLinks('x\nhttps://a.com\n\nftp://b.com').error, 'Lines 1 and 4 aren\u2019t links. Each line should be one link, starting with https://');
+  assert.equal(e.readLinks('a\nb\nc').error, 'Lines 1, 2 and 3 aren\u2019t links. Each line should be one link, starting with https://');
+  assert.match(e.readLinks('1\n2\n3\n4\n5\n6\n7').error, /^Lines 1, 2, 3, 4, 5 and 2 more aren’t links\./);
+  assert.equal(e.readLinks('https://a.com/two words').error.startsWith('Line 1 '), true);
+});
+
+test('readLinks takes at most 50 Links, and needs at least one', () => {
+  const many = (n) => Array.from({ length: n }, (_, i) => `https://a.com/${i}`).join('\n');
+  assert.equal(e.readLinks(many(50)).links.length, 50);
+  assert.equal(e.readLinks(`${many(50)}\nhttps://a.com/0`).links.length, 50); // a repeat doesn't count
+  assert.equal(e.readLinks(many(51)).error, 'That\u2019s 51 links. Riplay can take up to 50 at a time.');
+  assert.equal(e.readLinks(' \n\n').error, 'Paste some links first, one on each line.');
+  assert.equal(e.readLinks(undefined).error, 'Paste some links first, one on each line.');
+});
