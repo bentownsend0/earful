@@ -147,6 +147,7 @@ window.riplay.onProgress((update) => {
   // Downloading fills the first 85% of each song, turning it into the Format the rest.
   const songShare = update.type === 'downloading' ? (update.fraction ?? 0) * 0.85 : update.done ? 1 : 0.9;
   const value = playlist ? (index - 1 + songShare) / update.count : songShare;
+  if (update.type === 'splitting') return setProgress(null, `Splitting into ${update.count} songs`);
   if (update.type === 'levelling') {
     const which = update.count > 1 ? `Song ${update.index} of ${update.count}: ` : '';
     return setProgress(null, `${which}Making the volume even`);
@@ -212,13 +213,15 @@ async function showRecent() {
 
 function finish() {
   const saved = state.names.length;
-  const many = state.playlist;
+  // A Playlist, or a video split into one song per Chapter.
+  const many = state.playlist || saved > 1;
   $('done-title').textContent = many ? `Saved ${saved} ${saved === 1 ? 'song' : 'songs'}` : 'Saved';
-  const missed = many ? state.count - saved : 0;
+  const missed = state.playlist ? state.count - saved : 0;
   $('done-name').textContent = many
     ? (missed > 0 ? `${missed} couldn’t be converted. They may be private or removed.` : state.title || '')
     : state.names[0];
   $('play').textContent = many ? 'Play the first song' : 'Play';
+  $('done-where').textContent = `${many ? 'They’re' : 'It’s'} in your Music folder, in Riplay.`;
   show('done');
 }
 

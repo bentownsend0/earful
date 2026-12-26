@@ -178,7 +178,12 @@ function run(current, args, { onLine, timeout, program = ytdlp } = {}) {
   return new Promise((resolve) => {
     if (current.cancelled) return resolve({ cancelled: true, stdout: '', stderr: '' });
     if (!program) return resolve({ code: 1, stdout: '', stderr: NO_ENGINE });
-    const child = spawn(program, args, { windowsHide: true, detached: !isWindows, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+    let child;
+    try {
+      child = spawn(program, args, { windowsHide: true, detached: !isWindows, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+    } catch (err) {
+      return resolve({ code: 1, stdout: '', stderr: err.message });
+    }
     track(child);
     current.child = child;
     let stdout = '';
@@ -266,7 +271,8 @@ handle('convert', async (event, { link, format, playlist, even }) => {
   try {
     fs.mkdirSync(outDir, { recursive: true });
     await ready(current);
-    const args = engine.convertArgs({ url: source, format, playlist: many, count: known?.count, workDir, tempDir: path.join(scratch, 'tmp'), ffmpeg, deno });
+    const infoFile = path.join(scratch, 'info.json');
+    const args = engine.convertArgs({ url: source, format, playlist: many, count: known?.count, workDir, tempDir: path.join(scratch, 'tmp'), infoFile, ffmpeg, deno });
     const result = await run(current, args, {
       onLine: (line) => {
         const update = engine.parseLine(line);
@@ -277,12 +283,25 @@ handle('convert', async (event, { link, format, playlist, even }) => {
     // Keep only finished files in the chosen Format (a failed conversion can leave the original behind),
     // and move them into the Riplay folder without replacing anything already there.
     const finished = fs.existsSync(workDir) ? fs.readdirSync(workDir, { withFileTypes: true }) : [];
-    const files = finished.filter((f) => f.isFile() && f.name.toLowerCase().endsWith(`.${format}`)).map((f) => f.name).sort();
+    let dir = workDir; // where the finished songs are
+    let files = finished.filter((f) => f.isFile() && f.name.toLowerCase().endsWith(`.${format}`)).map((f) => f.name).sort();
+    const plan = !many && files.length === 1 ? engine.chapterPlan(readInfo(infoFile)) : null;
+    if (plan) {
+      const split = await splitChapters(current, event, workDir, files[0], plan, format);
+      if (split.cancelled) return { cancelled: true };
+      ({ dir, files } = split);
+    }
     if (even === true) {
-      const levelled = await levelAll(current, event, workDir, files, format);
+      const levelled = await levelAll(current, event, dir, files, format);
       if (levelled.cancelled) return { cancelled: true };
     }
-    for (const name of files) saved.push(moveFile(path.join(workDir, name), engine.savedName(name)));
+    try {
+      for (const name of files) saved.push(moveFile(path.join(dir, name), engine.savedName(name)));
+    } catch (err) {
+      // A full disk part way through: the songs already saved still go into Recent songs.
+      await addRecent(saved).catch(() => {});
+      throw err;
+    }
     if (saved.length === 0) {
       const message = result.stderr === NO_ENGINE ? NO_ENGINE : engine.friendlyError(result.stderr);
       throw Object.assign(new Error(message), { details: result.stderr });
@@ -297,13 +316,59 @@ handle('convert', async (event, { link, format, playlist, even }) => {
   }
 });
 
+// What yt-dlp wrote about the video (INFO_TEMPLATE), or null.
+function readInfo(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8').trim().split('\n').pop());
+  } catch {
+    return null;
+  }
+}
+
+// The bundled ffmpeg, or the one on the PATH while developing.
+const ffmpegProgram = () => ffmpeg || (app.isPackaged ? null : 'ffmpeg');
+
+// Album chapters: cut the converted video into one song per Chapter, numbered so they stay in order. The cuts go in
+// their own folder, so a Chapter can't overwrite the whole video, and the songs are saved from there. Each cut is
+// played through to check it holds the Chapter's sound. If any cut fails, keep the whole video as one song instead.
+// Returns { dir, files }: the folder the songs are in, and their names.
+async function splitChapters(current, event, workDir, whole, plan, format) {
+  event.sender.send('progress', { type: 'splitting', count: plan.songs.length });
+  const program = ffmpegProgram();
+  const cutDir = path.join(path.dirname(workDir), 'chapters');
+  fs.mkdirSync(cutDir);
+  const files = [];
+  const keepWhole = { dir: workDir, files: [whole] };
+  let ok = false;
+  try {
+    for (const song of plan.songs) {
+      const name = `${String(song.track).padStart(5, '0')} ${song.name}.${format}`;
+      const file = path.join(cutDir, name);
+      const cut = await run(current, engine.cutArgs(path.join(workDir, whole), file, format, song), { program });
+      if (cut.cancelled) return { cancelled: true };
+      const check = cut.code === 0 ? await run(current, engine.checkArgs(file), { program }) : cut;
+      if (check.cancelled) return { cancelled: true };
+      if (check.code !== 0 || !engine.longEnough(check.stdout, song.end - song.start)) {
+        console.error(`Couldn't split ${whole} at ${name}: ${check.stderr.slice(-500)}`);
+        return keepWhole;
+      }
+      files.push(name);
+    }
+    ok = true;
+    return { dir: cutDir, files };
+  } finally {
+    // The whole video and the cuts are both in the scratch folder, which the Conversion deletes when it's done.
+    if (!ok) fs.rmSync(cutDir, { recursive: true, force: true });
+  }
+}
+
 // Even volume: level each finished song in place. A song ffmpeg can't level is kept as it was.
 async function levelAll(current, event, workDir, files, format) {
   for (const [i, name] of files.entries()) {
     event.sender.send('progress', { type: 'levelling', index: i + 1, count: files.length });
     const file = path.join(workDir, name);
     const part = `${file}.part`;
-    const result = await run(current, engine.levelArgs(file, part, format), { program: ffmpeg || (app.isPackaged ? null : 'ffmpeg') });
+    const result = await run(current, engine.levelArgs(file, part, format), { program: ffmpegProgram() });
     if (result.cancelled) return { cancelled: true };
     if (result.code === 0) fs.renameSync(part, file);
     else console.error(`Couldn't level ${name}: ${result.stderr.slice(-500)}`);

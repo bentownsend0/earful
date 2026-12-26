@@ -102,7 +102,83 @@ function levelArgs(input, output, format) {
     '-af', LOUDNORM, '-ar', '44100', ...ENCODERS[format], output];
 }
 
-function convertArgs({ url, format, playlist, count, workDir, tempDir, ffmpeg, deno }) {
+// Album chapters: after a single video is converted, yt-dlp writes what Riplay needs to split it.
+const INFO_TEMPLATE = 'after_move:%(.{duration,chapters,title,artist})j';
+const SPLIT_MIN_CHAPTERS = 3;
+const SPLIT_MIN_SECONDS = 600;
+
+// Characters Windows and macOS don't allow in file names, swapped for look-alikes the way yt-dlp does.
+const UNSAFE = { '/': '\u29f8', '\\': '\u29f9', ':': '\uff1a', '*': '\uff0a', '?': '\uff1f', '"': '\uff02', '<': '\uff1c', '>': '\uff1e', '|': '\uff5c' };
+/** A file name stem that's safe on Windows and macOS, at most 150 bytes like yt-dlp's. */
+function safeName(text) {
+  let name = String(text).replace(/[\u0000-\u001f\u007f]/g, '').replace(/[\/\\:*?"<>|]/g, (c) => UNSAFE[c]).replace(/\s+/g, ' ').trim();
+  const chars = Array.from(name); // whole characters, so an emoji is never cut in half
+  while (Buffer.byteLength(chars.join('')) > 150) chars.pop();
+  return chars.join('').replace(/[. ]+$/, '');
+}
+
+// A leading track number with punctuation: "01. ", "1 - ", "3) ", "Track 4: ". "99 Luftballons" is left alone.
+const TRACK_NUMBER = /^\s*(?:track\s*)?\d{1,3}\s*[.):\-\u2013\u2014]\s+/i;
+// "(Full Album)", "[Full Album - Royalty-Free Music]" and a trailing "- full album".
+const FULL_ALBUM = /\s*[(\[][^)\]]*full\s+album[^)\]]*[)\]]|\s*[-|\u2013\u2014]?\s*full\s+album\s*$/gi;
+
+/**
+ * How to split a converted video into one song per Chapter, or null to keep it whole: only a video at least
+ * 10 minutes long with at least 3 Chapters, in order, not overlapping, and inside the video. Songs are named
+ * "NN Artist - Chapter", or "NN Chapter" when the Chapter title already names one, or "NN Album - Chapter" when
+ * the artist isn't known.
+ */
+function chapterPlan(info) {
+  const chapters = Array.isArray(info?.chapters) ? info.chapters : [];
+  if (!(info?.duration >= SPLIT_MIN_SECONDS) || chapters.length < SPLIT_MIN_CHAPTERS) return null;
+  const album = tidyTitle(String(info.title || '')).replace(FULL_ALBUM, '').replace(new RegExp(TRAILING), '').trim();
+  const artist = typeof info.artist === 'string' && info.artist.trim() ? info.artist.trim() : null;
+  const width = Math.max(2, String(chapters.length).length);
+  const songs = [];
+  let previous = 0;
+  for (const [i, chapter] of chapters.entries()) {
+    const start = Number(chapter.start_time);
+    // A last Chapter that runs past the end stops at the end.
+    const end = Math.min(Number(chapter.end_time), info.duration);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < previous - 0.5 || end - start < 1) return null;
+    previous = end;
+    const track = i + 1;
+    let title = typeof chapter.title === 'string' ? chapter.title : '';
+    if (/^<Untitled Chapter \d+>$/.test(title)) title = '';
+    title = tidyTitle(title.replace(TRACK_NUMBER, '')).trim() || `Track ${track}`;
+    // A Chapter title with " - " in it usually names the artist already ("Vividry - My World"), so it's left alone.
+    const by = artist || album;
+    const named = by && !/.+ - .+/.test(title) ? `${by} - ${title}` : title;
+    const number = String(track).padStart(width, '0');
+    songs.push({ start, end, track, name: safeName(`${number} ${named}`), tags: { title, track: `${track}/${chapters.length}`, album, ...(artist ? { artist } : {}) } });
+  }
+  return { album, songs };
+}
+
+/** ffmpeg args that copy the part of `input` from `start` to `end` seconds, with these tags, without re-encoding. */
+function cutArgs(input, output, format, { start, end, tags = {} }) {
+  if (!FORMATS.includes(format)) throw new Error(`Unknown format: ${format}`);
+  // No NULs: Node refuses to start a program with one in its arguments.
+  const metadata = Object.entries(tags).flatMap(([key, value]) => ['-metadata', `${key}=${String(value).replaceAll('\0', '')}`]);
+  // Copied FLAC keeps the whole album's length in its header, so its audio is re-encoded, losslessly.
+  const audio = format === 'flac' && (start || end != null) ? ['-c:a', 'flac'] : [];
+  return ['-hide_banner', '-nostdin', '-y', ...(start ? ['-ss', String(start)] : []), ...(end != null ? ['-to', String(end)] : []),
+    '-i', input, '-map', '0', '-map_metadata', '0', '-map_chapters', '-1', '-c', 'copy', ...audio, ...metadata,
+    ...(format === 'mp3' ? ['-id3v2_version', '3'] : []), '-f', ENCODERS[format].at(-1), output];
+}
+
+/** ffmpeg args that play a song through, reporting how far it got, to check it holds sound. */
+const checkArgs = (file) => ['-hide_banner', '-nostdin', '-v', 'error', '-xerror', '-nostats', '-progress', 'pipe:1',
+  '-i', file, '-map', '0:a:0', '-f', 'null', '-'];
+
+/** True if checkArgs' output says the song plays for most of `seconds`. */
+function longEnough(progress, seconds) {
+  const times = [...String(progress).matchAll(/^out_time_us=(\d+)$/gm)];
+  const played = times.length ? Number(times.at(-1)[1]) / 1e6 : 0;
+  return played > 0 && played >= seconds * 0.9;
+}
+
+function convertArgs({ url, format, playlist, count, workDir, tempDir, infoFile, ffmpeg, deno }) {
   if (!FORMATS.includes(format)) throw new Error(`Unknown format: ${format}`);
   return [
     ...BASE,
@@ -119,6 +195,7 @@ function convertArgs({ url, format, playlist, count, workDir, tempDir, ffmpeg, d
     // Only ever try the songs he agreed to, even if one fails or the playlist grows.
     ...(playlist ? ['--playlist-items', `1:${count}`] : []),
     ...(ffmpeg ? ['--ffmpeg-location', ffmpeg] : []),
+    ...(infoFile && !playlist ? ['--print-to-file', INFO_TEMPLATE, infoFile] : []),
     ...runtimeArgs(deno),
     '--newline', '--progress', '--progress-template', PROGRESS, '--progress-template', POSTPROCESS,
     '--', url,
@@ -187,4 +264,4 @@ function versionNewer(a, b) {
 // "group:everyone deny delete" on home folders) are fine.
 const aclAllows = (listing) => /^\s*\d+: .*\sallow\s/m.test(listing);
 
-module.exports = { FORMATS, BASE, tidyTitle, levelArgs, versionNewer, aclAllows, freeName, savedName, checkLink, probeArgs, readProbe, convertArgs, parseLine, friendlyError };
+module.exports = { FORMATS, BASE, tidyTitle, safeName, chapterPlan, cutArgs, checkArgs, longEnough, levelArgs, versionNewer, aclAllows, freeName, savedName, checkLink, probeArgs, readProbe, convertArgs, parseLine, friendlyError };
