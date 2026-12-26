@@ -14,3 +14,6 @@ Use these words in code, UI copy, tickets and docs.
 | **Cover art** | The picture saved inside a song file, taken from the video's thumbnail. | thumbnail (in UI copy), artwork, album art |
 | **Even volume** | The optional setting that makes every song the same loudness. | normalise, loudnorm, ReplayGain (in UI copy) |
 | **Recent songs** | The list of the last 10 songs Riplay saved, on the main screen. | history, log, library |
+| **Chapter** | A marked section of a video, such as one track of a full album. A long video with several is saved as one song per Chapter. | segment, section, part |
+| **Trim** | Cutting the start or end off a song, set with Start at and End at under More options. | cut, clip, crop |
+| **Link list** | Several Links pasted one per line and converted in order. | batch, queue, bulk |
