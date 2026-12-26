@@ -27,6 +27,7 @@ test.beforeEach(async () => {
   outDir = `${real}-link`;
   fs.symlinkSync(real, outDir, 'junction');
   app = await launch();
+  app.process().stderr.on('data', (d) => process.env.DEBUG_APP && process.stderr.write(d));
   page = await app.firstWindow();
   await page.setViewportSize({ width: 640, height: 720 }).catch(() => {});
   await app.evaluate(({ clipboard }) => clipboard.writeText(''));
@@ -128,6 +129,7 @@ test('Even volume levels the song, keeps its Cover art, and is remembered', asyn
   // Relaunch: the box stays ticked.
   await app.close();
   app = await launch();
+  app.process().stderr.on('data', (d) => process.env.DEBUG_APP && process.stderr.write(d));
   page = await app.firstWindow();
   await expect(page.locator('#even')).toBeChecked();
 });
@@ -138,6 +140,7 @@ test('Recent songs lists a converted song after a relaunch, and only songs still
   await expect(page.locator('#done')).toBeVisible({ timeout: 120_000 });
   await app.close();
   app = await launch();
+  app.process().stderr.on('data', (d) => process.env.DEBUG_APP && process.stderr.write(d));
   page = await app.firstWindow();
   await page.setViewportSize({ width: 640, height: 900 }).catch(() => {});
   await expect(page.locator('#recent')).toBeVisible();
@@ -228,6 +231,8 @@ test('splits a full-album YouTube video into one song per Chapter', async () => 
   await expect(page.locator('#work-status')).toContainText('Splitting into 9 songs', { timeout: 400_000 });
   await expect(page.locator('#done')).toBeVisible({ timeout: 120_000 });
   await expect(page.locator('#done-title')).toHaveText('Saved 9 songs');
+  // Album chapters keep their own names: no Change the name box.
+  await expect(page.locator('#rename')).toBeHidden();
   await shot('8-album-chapters');
   const files = fs.readdirSync(outDir).sort();
   expect(files).toHaveLength(9);
@@ -244,4 +249,77 @@ test('splits a full-album YouTube video into one song per Chapter', async () => 
   await page.click('#again');
   await expect(page.locator('#recent-list li')).toHaveCount(9);
   await expect(page.locator('#recent-list .recent-name').first()).toHaveText('09 Vividry - High Time.mp3');
+});
+
+test('fixes the song name on the done screen', async () => {
+  await convert(SOUNDCLOUD, 'm4a');
+  await expect(page.locator('#done')).toBeVisible({ timeout: 120_000 });
+  await page.click('#rename summary');
+  await expect(page.locator('#rename-artist')).toHaveValue('Forss');
+  await expect(page.locator('#rename-title')).toHaveValue('Flickermood');
+  // No title: explained, nothing changed.
+  await page.fill('#rename-title', '  ');
+  await page.click('#rename-save');
+  await expect(page.locator('#rename-error')).toHaveText('Type the song’s title first.');
+  expect(fs.readdirSync(outDir)).toEqual(['Forss - Flickermood.m4a']);
+  // Saving the same name keeps the file name, with no "(2)".
+  await page.fill('#rename-title', 'Flickermood');
+  await page.click('#rename-save');
+  await expect(page.locator('#rename-note')).toHaveText('Name saved: Forss - Flickermood.m4a');
+  expect(fs.readdirSync(outDir)).toEqual(['Forss - Flickermood.m4a']);
+  // A new name with characters files can't have.
+  await page.click('#rename summary');
+  await page.fill('#rename-title', 'Flickermood: Remastered?');
+  await shot('9-fix-name');
+  await page.click('#rename-save');
+  const renamed = 'Forss - Flickermood\uff1a Remastered\uff1f.m4a';
+  await expect(page.locator('#done-name')).toHaveText(renamed);
+  expect(fs.readdirSync(outDir)).toEqual([renamed]);
+  expect(tags(path.join(outDir, renamed))).toMatchObject({ artist: 'Forss', title: 'Flickermood: Remastered?' });
+  expect(coverArt(path.join(outDir, renamed))).not.toBeNull();
+  // No artist: just the title, and the artist tag goes.
+  await page.click('#rename summary');
+  await page.fill('#rename-artist', '');
+  await page.click('#rename-save');
+  const titleOnly = 'Flickermood\uff1a Remastered\uff1f.m4a';
+  await expect(page.locator('#done-name')).toHaveText(titleOnly);
+  expect(fs.readdirSync(outDir)).toEqual([titleOnly]);
+  expect(tags(path.join(outDir, titleOnly)).artist).toBeUndefined();
+  // A broken shortcut and another song already have the name: the next free name, and saving it again keeps it.
+  const saveTitle = async (title) => {
+    await page.click('#rename summary');
+    await page.fill('#rename-title', title);
+    await page.click('#rename-save');
+  };
+  fs.symlinkSync(path.join(outDir, 'nowhere.m4a'), path.join(outDir, 'Taken.m4a'));
+  fs.writeFileSync(path.join(outDir, 'Taken (2).m4a'), '');
+  await saveTitle('Taken');
+  await expect(page.locator('#done-name')).toHaveText('Taken (3).m4a');
+  await saveTitle('Taken');
+  await expect(page.locator('#rename-note')).toHaveText('Name saved: Taken (3).m4a');
+  fs.rmSync(path.join(outDir, 'Taken.m4a'));
+  fs.rmSync(path.join(outDir, 'Taken (2).m4a'));
+  // A shortcut to the song under another name is not the song's own name.
+  fs.symlinkSync(path.join(outDir, 'Taken (3).m4a'), path.join(outDir, 'Linked.m4a'));
+  await saveTitle('Linked');
+  await expect(page.locator('#done-name')).toHaveText('Linked (2).m4a');
+  expect(fs.lstatSync(path.join(outDir, 'Linked.m4a')).isSymbolicLink()).toBe(true);
+  fs.rmSync(path.join(outDir, 'Linked.m4a'));
+  // Only the capitals change.
+  await saveTitle('Solo');
+  await expect(page.locator('#done-name')).toHaveText('Solo.m4a');
+  await saveTitle('SOLO');
+  await expect(page.locator('#done-name')).toHaveText('SOLO.m4a');
+  expect(fs.readdirSync(outDir)).toEqual(['SOLO.m4a']);
+  await saveTitle('Flickermood: Remastered?');
+  await expect(page.locator('#done-name')).toHaveText(titleOnly);
+  expect(fs.readdirSync(outDir)).toEqual([titleOnly]);
+  // Play opens the renamed song, and Recent songs shows the new name.
+  await app.evaluate(({ shell }) => { shell.openPath = async (file) => { globalThis.opened = file; return ''; }; });
+  await page.click('#play');
+  await expect.poll(() => app.evaluate(() => globalThis.opened)).toBe(fs.realpathSync.native(path.join(outDir, titleOnly)));
+  await page.click('#again');
+  await expect(page.locator('#recent-list .recent-name')).toHaveText([titleOnly]);
+  // The page can't rename anything else.
+  expect(await page.evaluate(() => window.riplay.rename(1, { title: 'x' }))).toHaveProperty('error');
 });

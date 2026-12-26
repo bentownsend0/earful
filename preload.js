@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('riplay', {
   cancel: () => ipcRenderer.invoke('cancel'),
   play: (index) => ipcRenderer.invoke('play', index),
   showFile: (index) => ipcRenderer.invoke('show-file', index),
+  rename: (index, name) => ipcRenderer.invoke('rename', index, name),
   recent: () => ipcRenderer.invoke('recent'),
   playRecent: (index) => ipcRenderer.invoke('play-recent', index),
   showRecent: (index) => ipcRenderer.invoke('show-recent', index),

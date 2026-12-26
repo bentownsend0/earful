@@ -35,3 +35,18 @@ test('parse turns a damaged recent.json into an empty list', () => {
   // Bad entries are dropped, good ones kept.
   assert.deepEqual(recent.parse(JSON.stringify([...good, { file: 'relative.mp3', at: 1 }, { file: '/m/b.mp3' }, { file: 3, at: 1 }])), good);
 });
+
+test('rename changes only the renamed song and keeps its time', () => {
+  const list = [{ file: '/m/a.mp3', at: 2 }, { file: '/m/b.mp3', at: 1 }];
+  assert.deepEqual(recent.rename(list, '/m/b.mp3', '/m/c.mp3'), [{ file: '/m/a.mp3', at: 2 }, { file: '/m/c.mp3', at: 1 }]);
+  assert.deepEqual(recent.rename(list, '/m/x.mp3', '/m/c.mp3'), list);
+});
+
+test('rename leaves one row for the new name', () => {
+  const list = [{ file: '/m/New.mp3', at: 1 }, { file: '/m/Old.mp3', at: 2 }];
+  assert.deepEqual(recent.rename(list, '/m/Old.mp3', '/m/New.mp3'), [{ file: '/m/New.mp3', at: 2 }]);
+  assert.deepEqual(recent.rename(list, '/m/Old.mp3', '/m/Old.mp3'), list);
+  // Another row for the same file, through another path, goes too.
+  const same = (file) => file === '/m/New.mp3' || file === '/link/New.mp3';
+  assert.deepEqual(recent.rename([{ file: '/m/Old.mp3', at: 2 }, { file: '/link/New.mp3', at: 1 }], '/m/Old.mp3', '/m/New.mp3', same), [{ file: '/m/New.mp3', at: 2 }]);
+});
