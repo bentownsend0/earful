@@ -366,3 +366,13 @@ dialog::backdrop { background: rgb(10 6 10 / 0.72); overflow: hidden; overscroll
   cursor: pointer;
 }
 .small:hover { background: var(--surface-lift); }
+
+/* ---- Fix the name ---- */
+
+.rename { margin: 0.25rem 0 0.5rem; }
+.rename form { display: grid; gap: 0.5rem; padding-top: 0.25rem; }
+.box-label { margin-top: 0.5rem; font-weight: 700; }
+.box-label small { color: var(--text-soft); font-weight: 400; font-size: 1.0625rem; }
+.rename .secondary { justify-self: start; margin-top: 0.75rem; }
+.rename .field-error { margin: 0.25rem 0 0; }
+#rename-note:empty { display: none; }

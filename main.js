@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain, shell, clipboard, nativeTheme, net } = require('electron');
 const { spawn, execFile } = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -32,6 +33,7 @@ if (process.env.RIPLAY_USER_DATA && process.env.RIPLAY_NO_UPDATE) app.setPath('u
 let win;
 let job = null; // the conversion or lookup in progress: { cancelled, child }
 let saved = []; // files from the last finished Conversion; the renderer refers to them by index
+let renamable = false; // true when `saved` is one song he can fix the name of
 
 const primary = app.requestSingleInstanceLock();
 if (!primary) app.quit();
@@ -266,6 +268,7 @@ handle('convert', async (event, { link, format, playlist, even }) => {
   // "Just this song" on a playlist Link converts the one song's own address.
   const source = !many && known?.singleUrl ? known.singleUrl : url;
   saved = [];
+  renamable = false;
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'riplay-'));
   const workDir = path.join(scratch, 'out');
   try {
@@ -285,7 +288,8 @@ handle('convert', async (event, { link, format, playlist, even }) => {
     const finished = fs.existsSync(workDir) ? fs.readdirSync(workDir, { withFileTypes: true }) : [];
     let dir = workDir; // where the finished songs are
     let files = finished.filter((f) => f.isFile() && f.name.toLowerCase().endsWith(`.${format}`)).map((f) => f.name).sort();
-    const plan = !many && files.length === 1 ? engine.chapterPlan(readInfo(infoFile)) : null;
+    const info = !many && files.length === 1 ? readInfo(infoFile) : null;
+    const plan = info ? engine.chapterPlan(info) : null;
     if (plan) {
       const split = await splitChapters(current, event, workDir, files[0], plan, format);
       if (split.cancelled) return { cancelled: true };
@@ -307,7 +311,17 @@ handle('convert', async (event, { link, format, playlist, even }) => {
       throw Object.assign(new Error(message), { details: result.stderr });
     }
     await addRecent(saved).catch((err) => console.error(`Couldn't save Recent songs: ${err.message}`));
-    return { names: saved.map((file) => path.basename(file)) };
+    // Fix the name: only for one song, not a Playlist or Album chapters.
+    renamable = !many && saved.length === 1;
+    // The boxes start from the song's own tags: yt-dlp fills in the artist from the uploader when the video has none.
+    let song = null;
+    if (renamable) {
+      const read = await run(current, engine.tagArgs(saved[0]), { program: ffmpegProgram(), timeout: 30_000 });
+      if (read.cancelled) return { cancelled: true }; // the song is saved, and in Recent songs
+      const tags = read.code === 0 ? engine.tagsFrom(read.stdout) : {};
+      song = engine.songParts(tags.title ? tags : info, path.basename(saved[0]));
+    }
+    return { names: saved.map((file) => path.basename(file)), song };
   } catch (err) {
     // Electron drops custom properties, so carry details inside the message.
     throw new Error(JSON.stringify({ message: err.message, details: (err.details || err.stack || '').slice(-4000) }));
@@ -430,7 +444,10 @@ async function readRecent() {
 async function addRecent(files) {
   const old = await readRecent();
   const keep = await stillThere([...files, ...old.map((item) => item.file)]);
-  const list = recent.add(old, files, Date.now(), (file) => keep.has(file));
+  await writeRecent(recent.add(old, files, Date.now(), (file) => keep.has(file)));
+}
+
+async function writeRecent(list) {
   if (isMac && !(await oursAll(app.getPath('userData'), 'isDirectory'))) return;
   const file = recentFile();
   fs.rmSync(`${file}.tmp`, { force: true });
@@ -460,14 +477,16 @@ handle('show-recent', async (_e, index) => {
 // Copy with no-replace rather than rename: rename overwrites on Windows and fails across drives.
 // If a file with that name appears in the meantime, try the next free name.
 function moveFile(from, name) {
+  const taken = new Set(); // a name can be taken without existsSync seeing it, by a broken shortcut say
   for (;;) {
-    const target = path.join(outDir, engine.freeName(name, (n) => fs.existsSync(path.join(outDir, n))));
+    const target = path.join(outDir, engine.freeName(name, (n) => taken.has(n) || fs.existsSync(path.join(outDir, n))));
     try {
       fs.copyFileSync(from, target, fs.constants.COPYFILE_EXCL);
       fs.rmSync(from);
       return target;
     } catch (err) {
       if (err.code !== 'EEXIST') throw err;
+      taken.add(path.basename(target));
     }
   }
 }
@@ -494,6 +513,104 @@ handle('show-file', async (_e, index) => {
   shell.showItemInFolder(file);
   return '';
 });
+
+// Fix the name: rewrite the artist and title tags without re-encoding, then save the song under its new name and
+// delete the old file. If anything fails, the old file stays as it was. Returns { name } or { error }.
+const CANT_RENAME = 'Riplay couldn\u2019t change the name. The song is still saved under its old name.';
+let renaming = null; // { cancelled, child } while a name is being saved, so closing Riplay stops its ffmpeg
+// Riplay's own folder for a copy being saved, beside the songs so it can take a song's place in one step. Nothing
+// else goes in it, and Riplay never saves a song inside it.
+const stagingDir = () => path.join(outDir, '.riplay-staging');
+const sameFile = (a, b) => a.dev === b.dev && a.ino === b.ino;
+// Puts a copy of `from` at `to`, never replacing a file there, even one made a moment ago.
+function addNew(from, to) {
+  try {
+    fs.linkSync(from, to);
+  } catch (err) {
+    if (err.code === 'EEXIST') throw err;
+    fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL); // a drive without hard links
+  }
+}
+handle('rename', async (_e, index, name) => {
+  if (!renamable || index !== 0 || renaming) return { error: CANT_RENAME };
+  const tags = { artist: engine.cleanTag(name?.artist), title: engine.cleanTag(name?.title) };
+  const stem = engine.songName(tags.artist, tags.title);
+  if (!stem) return { error: 'Type the song\u2019s title first.' };
+  renaming = { cancelled: false };
+  const list = saved; // a new Conversion replaces `saved`, and this rename must not touch it
+  const old = list[0];
+  let part;
+  try {
+    const real = await songToOpen(old);
+    if (!real) return { error: CANT_RENAME };
+    const format = path.extname(real).slice(1).toLowerCase();
+    // Written beside the song, so it can take the song's place in one step.
+    fs.mkdirSync(stagingDir(), { recursive: true });
+    part = path.join(stagingDir(), `${crypto.randomUUID()}.${format}`);
+    const before = fs.statSync(real);
+    const result = await run(renaming, engine.cutArgs(real, part, format, { tags }), { program: ffmpegProgram(), timeout: 120_000 });
+    if (result.cancelled) return { error: CANT_RENAME };
+    if (result.code !== 0) {
+      console.error(`Couldn't rename ${path.basename(old)}: ${result.stderr.slice(-500)}`);
+      return { error: CANT_RENAME };
+    }
+    // The song must still be the one ffmpeg read: not moved away, with something else put in its place.
+    if (!sameFile(fs.statSync(real), before)) return { error: CANT_RENAME };
+    const current = path.basename(real);
+    // A name is the song's own only if it is the song's own entry in other capitals, on a drive that ignores them.
+    // A link to the song under another name is a separate entry, so that name is taken.
+    const isCurrent = (n) => {
+      if (n === current) return true;
+      if (n.toLowerCase() !== current.toLowerCase() || before.nlink !== 1) return false;
+      try { return sameFile(fs.lstatSync(path.join(outDir, n)), before); } catch { return false; }
+    };
+    const taken = new Set();
+    let target;
+    for (;;) {
+      const free = engine.freeName(`${stem}.${format}`, (n) => !isCurrent(n) && (taken.has(n) || fs.existsSync(path.join(outDir, n))));
+      if (isCurrent(free)) {
+        fs.renameSync(part, real); // replaces the old song in one step
+        part = null;
+        target = path.join(outDir, current); // through the Riplay folder, as `saved` and Recent songs keep it
+        if (free !== current) {
+          // Only the capitals changed. If this fails the song is still saved, with its new tags, under its old name.
+          try { fs.renameSync(real, path.join(outDir, free)); target = path.join(outDir, free); } catch (err) { console.error(`Couldn't change capitals: ${err.message}`); }
+        }
+        break;
+      }
+      try {
+        addNew(part, path.join(outDir, free));
+        target = path.join(outDir, free);
+        break;
+      } catch (err) {
+        if (err.code !== 'EEXIST') throw err;
+        taken.add(free);
+      }
+    }
+    if (part) {
+      try {
+        fs.rmSync(real);
+      } catch (err) {
+        fs.rmSync(target, { force: true });
+        throw err;
+      }
+    }
+    if (saved === list) saved[0] = target;
+    // If this fails the song is renamed but Recent songs still has the old name, which it hides as it's gone.
+    const real2 = fs.realpathSync.native(target);
+    const same = (file) => { try { return fs.realpathSync.native(file) === real2; } catch { return file === target; } };
+    await readRecent().then((items) => writeRecent(recent.rename(items, old, target, same)))
+      .catch((err) => console.error(`Couldn't save Recent songs: ${err.message}`));
+    return { name: path.basename(target) };
+  } catch (err) {
+    console.error(`Couldn't rename ${path.basename(old)}: ${err.message}`);
+    return { error: CANT_RENAME };
+  } finally {
+    renaming = null;
+    if (part) fs.rmSync(part, { force: true });
+    try { fs.rmdirSync(stagingDir()); } catch {} // only if it is empty
+  }
+});
 handle('open-folder', async () => {
   const problem = `${SYSTEM} couldn\u2019t open the Riplay folder.`;
   try { fs.mkdirSync(outDir, { recursive: true }); } catch { return problem; }
@@ -504,6 +621,8 @@ handle('read-clipboard', async () => String(await clipboard.readText()).slice(0,
 handle('copy', (_e, text) => clipboard.writeText(String(text).slice(0, 10_000)));
 
 app.whenReady().then(async () => {
+  // A copy left by saving a name when Riplay was closed part way through.
+  fs.rm(stagingDir(), { recursive: true, force: true }, () => {});
   if (await macInstallWait) {
     app.relaunch(); // process.execPath now leads to the updated app
     return app.exit(0);
@@ -670,15 +789,16 @@ function quit() {
 
 // Cmd+Q skips window-all-closed, so stop yt-dlp and ffmpeg here too.
 app.on('will-quit', () => {
-  for (const child of [job?.child, updater].filter(running)) kill(child);
+  for (const child of [job?.child, renaming?.child, updater].filter(running)) kill(child);
   for (const pgid of groups) { try { process.kill(-pgid, 'SIGTERM'); } catch { /* already gone */ } }
 });
 
 // Closing mid-Conversion: stop yt-dlp and ffmpeg first, so nothing is left running or holding the Engine files.
 app.on('window-all-closed', () => {
-  const children = [job?.child, updater].filter(running);
+  const children = [job?.child, renaming?.child, updater].filter(running);
   if (children.length === 0) return quit();
   if (job) job.cancelled = true;
+  if (renaming) renaming.cancelled = true;
   let left = children.length;
   for (const child of children) {
     child.once('close', () => { if (--left === 0) quit(); });

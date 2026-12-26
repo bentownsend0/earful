@@ -241,3 +241,55 @@ test('convertArgs asks for the Chapters of a single video only', () => {
   assert.equal(one[one.indexOf('--print-to-file') + 2], 'I');
   assert.ok(!e.convertArgs({ url: 'u', format: 'mp3', playlist: true, count: 2, workDir: 'W', tempDir: 'T', infoFile: 'I' }).includes('--print-to-file'));
 });
+
+test('songName builds "Artist - Title", or just the title, and is safe for a file name', () => {
+  assert.equal(e.songName('Queen', 'Bohemian Rhapsody'), 'Queen - Bohemian Rhapsody');
+  assert.equal(e.songName('', 'Bohemian Rhapsody'), 'Bohemian Rhapsody');
+  assert.equal(e.songName('  AC/DC ', ' Back\nIn Black? '), 'AC\u29f8DC - Back In Black\uff1f');
+  assert.equal(e.songName('Queen', '   '), '');
+  assert.equal(e.songName(undefined, null), '');
+  assert.equal(e.songName('', '..'), '');
+  assert.ok(Buffer.byteLength(e.songName('é'.repeat(300), 'x')) <= 150);
+});
+
+test('cleanTag keeps one line of at most 200 characters', () => {
+  assert.equal(e.cleanTag(' a\tb\r\nc  '), 'a b c');
+  assert.equal(e.cleanTag(42), '');
+  assert.equal(e.cleanTag({}), '');
+  assert.equal(e.cleanTag('x'.repeat(300)).length, 200);
+});
+
+test('songParts fills in the artist and title Riplay saved', () => {
+  assert.deepEqual(e.songParts({ title: 'Bohemian Rhapsody', artist: 'Queen' }, 'Queen - Bohemian Rhapsody.mp3'), { artist: 'Queen', title: 'Bohemian Rhapsody' });
+  assert.deepEqual(e.songParts({ title: 'Some talk' }, 'Some talk.mp3'), { artist: '', title: 'Some talk' });
+  // The title already names the artist, so saving it unchanged keeps the name.
+  assert.deepEqual(e.songParts({ title: 'Queen - Bohemian Rhapsody', artist: 'Queen Official' }, 'Queen - Bohemian Rhapsody.mp3'), { artist: 'Queen', title: 'Bohemian Rhapsody' });
+  // No info: go by the file name.
+  assert.deepEqual(e.songParts({ title: 'Live - Acoustic', artist: 'Livewire' }, 'x.mp3'), { artist: 'Livewire', title: 'Live - Acoustic' });
+  assert.deepEqual(e.songParts({ title: 'Track - Live', artist: 'The Artist' }, 'Track - Live.mp3'), { artist: 'The Artist', title: 'Track - Live' });
+  // A longer name before the dash is part of the title, not a fuller artist.
+  assert.deepEqual(e.songParts({ title: 'The Band - Song', artist: 'The' }, 'x.mp3'), { artist: 'The', title: 'The Band - Song' });
+  assert.deepEqual(e.songParts(null, 'Queen - Bohemian Rhapsody.m4a'), { artist: 'Queen', title: 'Bohemian Rhapsody' });
+  assert.deepEqual(e.songParts({ title: 5 }, 'Song.flac'), { artist: '', title: 'Song' });
+});
+
+test('cutArgs with only tags rewrites the artist and title without re-encoding, keeping chapter marks', () => {
+  const args = e.cutArgs('in.m4a', 'out.m4a', 'm4a', { tags: { artist: '', title: '-y' } });
+  assert.deepEqual(args, ['-hide_banner', '-nostdin', '-y', '-i', 'in.m4a', '-map', '0:a', '-map', '0:v?', '-copyts', '-map_metadata', '0',
+    '-c', 'copy', '-metadata', 'artist=', '-metadata', 'title=-y', '-f', 'mp4', 'out.m4a']);
+});
+
+test('songName steers clear of names Windows keeps for devices', () => {
+  assert.equal(e.songName('', 'CON'), 'CON_');
+  assert.equal(e.songName('', 'lpt1.live'), 'lpt1_.live');
+  assert.equal(e.songName('', 'Nul'), 'Nul_');
+  assert.equal(e.songName('', 'Console'), 'Console');
+  assert.equal(e.songName('Con', 'Air'), 'Con - Air');
+});
+
+test('tagsFrom reads the artist and title that ffmpeg prints, escapes and all', () => {
+  const text = ';FFMETADATA1\ntitle=Two\\\nlines\nARTIST=A\\=b\\;c\\#d\\\\e\nencoder=Lavf\n[CHAPTER]\ntitle=Chapter one\n';
+  assert.deepEqual(e.tagsFrom(text), { title: 'Two\nlines', artist: 'A=b;c#d\\e' });
+  assert.deepEqual(e.tagsFrom(';FFMETADATA1\n# title=no\nencoder=x\n'), {});
+  assert.deepEqual(e.tagArgs('a.mp3').slice(-5), ['-i', 'a.mp3', '-f', 'ffmetadata', '-']);
+});

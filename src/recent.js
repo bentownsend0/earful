@@ -20,4 +20,11 @@ function add(list, files, at, keep) {
 /** The files to show: ones that still pass `keep`, at most MAX. */
 const shown = (list, keep) => list.filter((item) => keep(item.file)).slice(0, MAX).map((item) => item.file);
 
-module.exports = { MAX, parse, add, shown };
+/**
+ * The list with `from` changed to `to`, after he fixes a song's name. Other entries for the same file, as `same`
+ * says, are dropped so the song is listed once.
+ */
+const rename = (list, from, to, same = (file) => file === to) => list.filter((item) => item.file === from || !same(item.file))
+  .map((item) => (item.file === from ? { ...item, file: to } : item));
+
+module.exports = { MAX, parse, add, shown, rename };

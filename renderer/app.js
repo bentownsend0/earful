@@ -169,6 +169,7 @@ async function convert() {
     const result = await window.riplay.convert({ link: state.link, format: state.format, playlist: state.playlist, even: state.even });
     if (result.cancelled) return backToReady();
     state.names = result.names;
+    state.song = result.song;
     finish();
   } catch (err) {
     fail(readError(err));
@@ -222,8 +223,50 @@ function finish() {
     : state.names[0];
   $('play').textContent = many ? 'Play the first song' : 'Play';
   $('done-where').textContent = `${many ? 'They’re' : 'It’s'} in your Music folder, in Riplay.`;
+  showRename(state.song);
   show('done');
 }
+
+// ---- Fix the name (one song only) ----
+
+function showRename(song) {
+  $('rename').hidden = !song;
+  $('rename').open = false;
+  $('rename-artist').value = song?.artist || '';
+  $('rename-title').value = song?.title || '';
+  $('rename-note').textContent = '';
+  setRenameError('');
+  $('rename-save').disabled = false;
+}
+
+function setRenameError(message) {
+  $('rename-error').textContent = message || '';
+  $('rename-error').hidden = !message;
+  if (message) $('rename-title').setAttribute('aria-describedby', 'rename-error'); else $('rename-title').removeAttribute('aria-describedby');
+}
+
+$('rename-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  $('rename-note').textContent = '';
+  if (!$('rename-title').value.trim()) {
+    setRenameError('Type the song’s title first.');
+    return $('rename-title').focus();
+  }
+  setRenameError('');
+  $('rename-save').disabled = true;
+  $('rename-save').textContent = 'Saving…';
+  $('again').disabled = true; // the reply must land on this song's done screen
+  const result = await window.riplay.rename(0, { artist: $('rename-artist').value, title: $('rename-title').value })
+    .catch(() => ({ error: 'Riplay couldn’t change the name. The song is still saved under its old name.' }));
+  $('rename-save').disabled = false;
+  $('rename-save').textContent = 'Save name';
+  $('again').disabled = false;
+  if (result.error) return setRenameError(result.error);
+  state.names = [result.name];
+  $('done-name').textContent = result.name;
+  $('rename').open = false;
+  $('rename-note').textContent = `Name saved: ${result.name}`;
+});
 
 $('play').addEventListener('click', async () => notice(await window.riplay.play(0)));
 $('show').addEventListener('click', async () => notice(await window.riplay.showFile(0)));

@@ -114,7 +114,9 @@ function safeName(text) {
   let name = String(text).replace(/[\u0000-\u001f\u007f]/g, '').replace(/[\/\\:*?"<>|]/g, (c) => UNSAFE[c]).replace(/\s+/g, ' ').trim();
   const chars = Array.from(name); // whole characters, so an emoji is never cut in half
   while (Buffer.byteLength(chars.join('')) > 150) chars.pop();
-  return chars.join('').replace(/[. ]+$/, '');
+  name = chars.join('').replace(/[. ]+$/, '');
+  // Windows keeps these names for devices, even with an extension after them.
+  return name.replace(/^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])(?=\.|$)/i, '$1_');
 }
 
 // A leading track number with punctuation: "01. ", "1 - ", "3) ", "Track 4: ". "99 Luftballons" is left alone.
@@ -161,9 +163,13 @@ function cutArgs(input, output, format, { start, end, tags = {} }) {
   // No NULs: Node refuses to start a program with one in its arguments.
   const metadata = Object.entries(tags).flatMap(([key, value]) => ['-metadata', `${key}=${String(value).replaceAll('\0', '')}`]);
   // Copied FLAC keeps the whole album's length in its header, so its audio is re-encoded, losslessly.
-  const audio = format === 'flac' && (start || end != null) ? ['-c:a', 'flac'] : [];
+  const cut = Boolean(start) || end != null;
+  const audio = format === 'flac' && cut ? ['-c:a', 'flac'] : [];
   return ['-hide_banner', '-nostdin', '-y', ...(start ? ['-ss', String(start)] : []), ...(end != null ? ['-to', String(end)] : []),
-    '-i', input, '-map', '0', '-map_metadata', '0', '-map_chapters', '-1', '-c', 'copy', ...audio, ...metadata,
+    '-i', input,
+    // A cut drops the album's chapter marks. Changing only tags keeps them where they are (-copyts), and maps just the
+    // sound and Cover art, as an M4A's chapter track is made again from the marks.
+    ...(cut ? ['-map', '0', '-map_chapters', '-1'] : ['-map', '0:a', '-map', '0:v?', '-copyts']), '-map_metadata', '0', '-c', 'copy', ...audio, ...metadata,
     ...(format === 'mp3' ? ['-id3v2_version', '3'] : []), '-f', ENCODERS[format].at(-1), output];
 }
 
@@ -176,6 +182,61 @@ function longEnough(progress, seconds) {
   const times = [...String(progress).matchAll(/^out_time_us=(\d+)$/gm)];
   const played = times.length ? Number(times.at(-1)[1]) / 1e6 : 0;
   return played > 0 && played >= seconds * 0.9;
+}
+
+// Fix the name: what he types on the done screen, kept to one line of at most 200 characters.
+const cleanTag = (value) => (typeof value === 'string' ? value : '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+
+/** The file name stem for a song he named: "Artist - Title", or "Title" with no artist. Empty if there's no title. */
+function songName(artist, title) {
+  const a = cleanTag(artist);
+  const t = cleanTag(title);
+  return t ? safeName(a ? `${a} - ${t}` : t) : '';
+}
+
+/**
+ * The artist and title to fill in on the done screen: from what yt-dlp wrote about the video (INFO_TEMPLATE), or
+ * from the saved file's name when that's missing. A title like "Artist - Song" is split, so saving it unchanged
+ * keeps the same name.
+ */
+/** ffmpeg args that print a song's tags (in ffmetadata form, for tagsFrom). */
+const tagArgs = (file) => ['-hide_banner', '-nostdin', '-v', 'error', '-i', file, '-f', 'ffmetadata', '-'];
+
+/** The artist and title from ffmpeg's ffmetadata output: its first part, before any [STREAM] or [CHAPTER]. */
+function tagsFrom(text) {
+  const tags = {};
+  const input = String(text);
+  let key = null; // null while reading a key, then the key while reading its value
+  let part = '';
+  const end = () => {
+    if (key && (key === 'artist' || key === 'title') && !(key in tags)) tags[key] = part;
+    key = null;
+    part = '';
+  };
+  for (let i = 0; i < input.length; i++) {
+    const c = input[i];
+    if (c === '\\' && i + 1 < input.length) part += input[++i]; // escaped =, ;, #, \ or a line break
+    else if (c === '\n') end();
+    else if (part === '' && key === null && (c === ';' || c === '#')) i = input.indexOf('\n', i) < 0 ? input.length : input.indexOf('\n', i) - 1; // a comment
+    else if (part === '' && key === null && c === '[') break;
+    else if (c === '=' && key === null) { key = part.toLowerCase(); part = ''; }
+    else part += c;
+  }
+  end();
+  return tags;
+}
+
+function songParts(info, fileName) {
+  const stem = String(fileName || '').replace(/\.[^.]+$/, '');
+  const known = typeof info?.title === 'string' && cleanTag(info.title);
+  const title = known ? cleanTag(info.title) : cleanTag(stem);
+  const artist = known && typeof info.artist === 'string' ? cleanTag(info.artist) : '';
+  // "Queen - Bohemian Rhapsody" is split. With an artist, only when its first part is that artist or a word-for-word
+  // start of it ("Queen" for "Queen Official"), so "Track - Live" by The Artist and "Live - Acoustic" by Livewire keep both.
+  const split = /^(.+?) - (.+)$/.exec(title);
+  if (!split) return { artist, title };
+  const [a, b] = [split[1].toLowerCase(), artist.toLowerCase()];
+  return !artist || a === b || b.startsWith(`${a} `) ? { artist: split[1], title: split[2] } : { artist, title };
 }
 
 function convertArgs({ url, format, playlist, count, workDir, tempDir, infoFile, ffmpeg, deno }) {
@@ -264,4 +325,4 @@ function versionNewer(a, b) {
 // "group:everyone deny delete" on home folders) are fine.
 const aclAllows = (listing) => /^\s*\d+: .*\sallow\s/m.test(listing);
 
-module.exports = { FORMATS, BASE, tidyTitle, safeName, chapterPlan, cutArgs, checkArgs, longEnough, levelArgs, versionNewer, aclAllows, freeName, savedName, checkLink, probeArgs, readProbe, convertArgs, parseLine, friendlyError };
+module.exports = { FORMATS, BASE, tidyTitle, safeName, cleanTag, songName, songParts, chapterPlan, cutArgs, checkArgs, tagArgs, tagsFrom, longEnough, levelArgs, versionNewer, aclAllows, freeName, savedName, checkLink, probeArgs, readProbe, convertArgs, parseLine, friendlyError };
