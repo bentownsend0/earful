@@ -260,16 +260,23 @@ handle('probe', async (_e, link) => {
   return probed;
 });
 
-handle('convert', async (event, { link, format, playlist, even }) => {
+// Start at and End at, checked before anything starts. The page asks first, so it can show the message by the box.
+handle('check-trim', (_e, start, end) => engine.readTrim(start, end));
+
+handle('convert', async (event, { link, format, playlist, even, trim }) => {
   const url = engine.checkLink(link);
-  const current = startJob();
   const known = probed?.url === url ? probed : null;
   const many = playlist === true && known?.isPlaylist === true;
+  // A Playlist is converted whole, so its songs aren't trimmed.
+  const times = many ? { trim: null } : engine.readTrim(trim?.start, trim?.end);
+  if (times.error) throw new Error(JSON.stringify({ message: times.error, details: '' }));
+  const current = startJob();
   // "Just this song" on a playlist Link converts the one song's own address.
   const source = !many && known?.singleUrl ? known.singleUrl : url;
   saved = [];
   renamable = false;
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'riplay-'));
+  current.scratch = scratch; // removed at quit too, if Riplay is closed part way through
   const workDir = path.join(scratch, 'out');
   try {
     fs.mkdirSync(outDir, { recursive: true });
@@ -289,11 +296,17 @@ handle('convert', async (event, { link, format, playlist, even }) => {
     let dir = workDir; // where the finished songs are
     let files = finished.filter((f) => f.isFile() && f.name.toLowerCase().endsWith(`.${format}`)).map((f) => f.name).sort();
     const info = !many && files.length === 1 ? readInfo(infoFile) : null;
-    const plan = info ? engine.chapterPlan(info) : null;
+    // A trimmed video is one song, so it isn't split into Album chapters.
+    const plan = info && !times.entered ? engine.chapterPlan(info) : null;
     if (plan) {
       const split = await splitChapters(current, event, workDir, files[0], plan, format);
       if (split.cancelled) return { cancelled: true };
       ({ dir, files } = split);
+    }
+    if (times.trim && files.length === 1) {
+      const trimmed = await trimSong(current, event, dir, files[0], format, times.trim);
+      if (trimmed.cancelled) return { cancelled: true };
+      if (trimmed.trimError) return trimmed; // nothing is saved, and the box says what to fix
     }
     if (even === true) {
       const levelled = await levelAll(current, event, dir, files, format);
@@ -374,6 +387,39 @@ async function splitChapters(current, event, workDir, whole, plan, format) {
     // The whole video and the cuts are both in the scratch folder, which the Conversion deletes when it's done.
     if (!ok) fs.rmSync(cutDir, { recursive: true, force: true });
   }
+}
+
+// Trim: keep the part of the song from Start at to End at, in place. Played through afterwards, so a Start at
+// past the end of the video (which can't be checked until it's downloaded) gets a plain message.
+const CANT_TRIM = 'Riplay couldn\u2019t trim the song. Check that Start at is earlier than the end of the video.';
+async function trimSong(current, event, dir, name, format, { start, end }) {
+  event.sender.send('progress', { type: 'trimming' });
+  const program = ffmpegProgram();
+  const file = path.join(dir, name);
+  const part = `${file}.part`;
+  const result = await run(current, engine.trimArgs(file, part, format, { start, end }), { program });
+  if (result.cancelled) return { cancelled: true };
+  const check = result.code === 0 ? await run(current, engine.checkArgs(part), { program }) : result;
+  if (check.cancelled) return { cancelled: true };
+  // With no End at the song runs to the end, so any sound will do. With one, it should be End at less Start at long,
+  // or, if End at is past the end, as long as the song as downloaded. The downloaded song is only played through to
+  // find its real length when the trim comes up short, as that is slow on long videos.
+  let ok = check.code === 0 && engine.playedSeconds(check.stdout) > 0;
+  // A Start at past the end leaves a part with no sound in it, which ffmpeg can't even open.
+  if (!ok || (end != null && !engine.longEnough(check.stdout, end - (start || 0)))) {
+    const whole = await run(current, engine.checkArgs(file), { program });
+    if (whole.cancelled) return { cancelled: true };
+    const real = whole.code === 0 ? engine.playedSeconds(whole.stdout) : 0;
+    // Sites can give the wrong length, so a Start at past the end is only refused once the song is here.
+    if (real > 0 && start >= real) return { trimError: `That video is only ${engine.clock(real)} long, so Start at has to be earlier than that.`, field: 'start' };
+    const length = Math.min(end ?? real, real) - (start || 0);
+    ok = ok && real > 0 && length > 0 && engine.longEnough(check.stdout, length);
+  }
+  if (!ok) {
+    throw Object.assign(new Error(CANT_TRIM), { details: result.stderr.slice(-2000) });
+  }
+  fs.renameSync(part, file);
+  return {};
 }
 
 // Even volume: level each finished song in place. A song ffmpeg can't level is kept as it was.
@@ -791,6 +837,8 @@ function quit() {
 app.on('will-quit', () => {
   for (const child of [job?.child, renaming?.child, updater].filter(running)) kill(child);
   for (const pgid of groups) { try { process.kill(-pgid, 'SIGTERM'); } catch { /* already gone */ } }
+  // The downloaded video and any part-made song. Closing the window waits for ffmpeg first, so Windows lets go of them.
+  if (job?.scratch) { try { fs.rmSync(job.scratch, { recursive: true, force: true }); } catch { /* the next Conversion has its own */ } }
 });
 
 // Closing mid-Conversion: stop yt-dlp and ffmpeg first, so nothing is left running or holding the Engine files.

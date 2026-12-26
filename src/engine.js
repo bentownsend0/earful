@@ -98,8 +98,62 @@ const ENCODERS = {
 };
 function levelArgs(input, output, format) {
   if (!FORMATS.includes(format)) throw new Error(`Unknown format: ${format}`);
+  // asetnsamples: loudnorm can pass the FLAC encoder blocks bigger than it takes, on short songs.
   return ['-hide_banner', '-nostdin', '-y', '-i', input, '-map', '0', '-map_metadata', '0', '-c', 'copy',
-    '-af', LOUDNORM, '-ar', '44100', ...ENCODERS[format], output];
+    '-af', `${LOUDNORM},asetnsamples=n=4096:p=0`, '-ar', '44100', ...ENCODERS[format], output];
+}
+
+// Trim: Start at and End at, under More options.
+const TRIM_UNREADABLE = 'Riplay can\u2019t read that time. Type it like 0:45 or 1:02:30.';
+
+/** Seconds from a time like "45", "0:45", "1:02:30" or "1:05.5"; null when empty; NaN when it can't be read. */
+function parseTime(text) {
+  const t = typeof text === 'string' ? text.trim() : '';
+  if (!t) return null;
+  const match = /^(\d{1,4})(?::(\d{1,2}))?(?::(\d{1,2}))?(?:[.,](\d{1,3}))?$/.exec(t);
+  if (!match) return NaN;
+  const parts = [match[1], match[2], match[3]].filter((p) => p !== undefined).map(Number);
+  if (parts.slice(1).some((p) => p >= 60)) return NaN;
+  const seconds = parts.reduce((sum, p) => sum * 60 + p, 0) + (match[4] ? Number(`0.${match[4]}`) : 0);
+  return seconds;
+}
+
+/**
+ * The trim from the two boxes: { trim: null } for none, { trim: { start, end } } (either may be null), or
+ * { error, field } with a message to show by that box.
+ */
+function readTrim(startText, endText) {
+  const start = parseTime(startText);
+  const end = parseTime(endText);
+  if (Number.isNaN(start)) return { error: TRIM_UNREADABLE, field: 'start' };
+  if (Number.isNaN(end)) return { error: TRIM_UNREADABLE, field: 'end' };
+  if (end !== null && end <= (start || 0)) return { error: 'End at has to be later than Start at.', field: 'end' };
+  // entered: he typed a time, even one like 0:00 that cuts nothing, so he wants one song, not Album chapters.
+  const entered = start !== null || end !== null;
+  if (!start && end === null) return { trim: null, entered };
+  return { trim: { start: start || null, end }, entered };
+}
+
+// A trim seeks this much early, then cuts the decoded sound exactly: MP3 seeking can leave the first moments silent.
+const TRIM_LEAD = 0.25;
+const seconds = (n) => String(Math.round(n * 1000) / 1000);
+
+/** Seconds as the time he'd type: 0:45, 1:02:30. */
+function clock(seconds) {
+  const s = Math.floor(seconds);
+  const two = (n) => String(n).padStart(2, '0');
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
+}
+
+/** ffmpeg args that keep `input` from `start` to `end` seconds, re-encoded to `format`, with Cover art and tags. */
+function trimArgs(input, output, format, { start, end }) {
+  if (!FORMATS.includes(format)) throw new Error(`Unknown format: ${format}`);
+  const seek = start > TRIM_LEAD ? start - TRIM_LEAD : 0;
+  const cut = [start ? `start=${seconds(start - seek)}` : '', end != null ? `end=${seconds(end - seek)}` : ''].filter(Boolean).join(':');
+  return ['-hide_banner', '-nostdin', '-y', ...(seek ? ['-ss', seconds(seek)] : []),
+    // Only the sound and Cover art: an M4A chapter track would keep the old length.
+    '-i', input, '-map', '0:a', '-map', '0:v?', '-map_metadata', '0', '-map_chapters', '-1',
+    '-af', `atrim=${cut},asetpts=PTS-STARTPTS`, '-c', 'copy', ...ENCODERS[format], output];
 }
 
 // Album chapters: after a single video is converted, yt-dlp writes what Riplay needs to split it.
@@ -177,10 +231,15 @@ function cutArgs(input, output, format, { start, end, tags = {} }) {
 const checkArgs = (file) => ['-hide_banner', '-nostdin', '-v', 'error', '-xerror', '-nostats', '-progress', 'pipe:1',
   '-i', file, '-map', '0:a:0', '-f', 'null', '-'];
 
+/** How many seconds checkArgs' output says the song played for. */
+function playedSeconds(progress) {
+  const times = [...String(progress).matchAll(/^out_time_us=(\d+)$/gm)];
+  return times.length ? Number(times.at(-1)[1]) / 1e6 : 0;
+}
+
 /** True if checkArgs' output says the song plays for most of `seconds`. */
 function longEnough(progress, seconds) {
-  const times = [...String(progress).matchAll(/^out_time_us=(\d+)$/gm)];
-  const played = times.length ? Number(times.at(-1)[1]) / 1e6 : 0;
+  const played = playedSeconds(progress);
   return played > 0 && played >= seconds * 0.9;
 }
 
@@ -325,4 +384,4 @@ function versionNewer(a, b) {
 // "group:everyone deny delete" on home folders) are fine.
 const aclAllows = (listing) => /^\s*\d+: .*\sallow\s/m.test(listing);
 
-module.exports = { FORMATS, BASE, tidyTitle, safeName, cleanTag, songName, songParts, chapterPlan, cutArgs, checkArgs, tagArgs, tagsFrom, longEnough, levelArgs, versionNewer, aclAllows, freeName, savedName, checkLink, probeArgs, readProbe, convertArgs, parseLine, friendlyError };
+module.exports = { FORMATS, BASE, tidyTitle, safeName, cleanTag, songName, songParts, chapterPlan, cutArgs, checkArgs, parseTime, readTrim, trimArgs, tagArgs, tagsFrom, playedSeconds, longEnough, clock, levelArgs, versionNewer, aclAllows, freeName, savedName, checkLink, probeArgs, readProbe, convertArgs, parseLine, friendlyError };
